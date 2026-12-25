@@ -98,6 +98,37 @@ body {
   color: #ffffff;
 }
 
+/* Presets curados de acento único por tienda (/t/:storeSlug) sobre fondo oscuro base */
+:root {
+  --store-accent: var(--accent-crimson);
+  --store-accent-fg: #ffffff;
+}
+
+[data-store-accent='chrome'] {
+  --store-accent: #d4d4d8;
+  --store-accent-fg: #09090b;
+}
+
+[data-store-accent='bone'] {
+  --store-accent: #f5f5f0;
+  --store-accent-fg: #09090b;
+}
+
+[data-store-accent='champagne'] {
+  --store-accent: #d4af37;
+  --store-accent-fg: #09090b;
+}
+
+[data-store-accent='steel_blue'] {
+  --store-accent: #60a5fa;
+  --store-accent-fg: #09090b;
+}
+
+[data-store-accent='dark_crimson'] {
+  --store-accent: #e11d48;
+  --store-accent-fg: #ffffff;
+}
+
 /* Skeleton animado para tema oscuro */
 .skeleton-dark {
   background: linear-gradient(90deg, #16161a 25%, #23232a 50%, #16161a 75%);

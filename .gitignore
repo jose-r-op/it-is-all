@@ -5,6 +5,7 @@
 /coverage
 .vercel
 .env*
+src/environments/environment.prod.ts
 npm-debug.log*
 .DS_Store
 Thumbs.db

@@ -1,16 +1,15 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
 import { CartDrawerComponent } from './features/cart-drawer/cart-drawer.component';
-import { StorefrontComponent } from './features/storefront/storefront.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [StorefrontComponent, CartDrawerComponent],
+  imports: [RouterOutlet, CartDrawerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-storefront />
+    <router-outlet />
     <app-cart-drawer />
   `
 })
 export class AppComponent {}
-
