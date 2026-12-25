@@ -252,6 +252,12 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
                 * Por favor completa todos los campos requeridos.
               </p>
             }
+
+            @if (submitError()) {
+              <p class="text-[11px] font-mono text-[#ff2a4b]" role="alert">
+                * {{ submitError() }}
+              </p>
+            }
           </form>
         }
       </div>
@@ -270,7 +276,7 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
           <button
             type="button"
             (click)="submit()"
-            [disabled]="cart.isCartLoading()"
+            [disabled]="cart.isCartLoading() || submitting()"
             class="flex w-full items-center justify-center gap-2 rounded-lg bg-[#25D366] px-4 py-3.5 text-xs font-mono font-bold uppercase tracking-widest text-black transition hover:bg-[#20ba59] hover:shadow-[0_0_20px_rgba(37,211,102,0.4)] disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.99]"
           >
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -331,17 +337,45 @@ export class CartDrawerComponent {
     return c.invalid && (c.touched || this.submitted());
   }
 
+  readonly submitting = signal(false);
+  readonly submitError = signal<string | null>(null);
+
   submit(): void {
     this.submitted.set(true);
+    this.submitError.set(null);
     this.form.markAllAsTouched();
-    if (this.form.invalid || this.cart.isEmpty() || this.cart.isCartLoading()) return;
+    if (this.form.invalid || this.cart.isEmpty() || this.cart.isCartLoading() || this.submitting()) return;
+
     const order: OrderCheckoutForm = this.form.getRawValue();
-    const orderCode = this.whatsapp.generateOrderCode();
-    this.whatsapp.openOrder(order, this.cart.items(), this.cart.total(), {
-      orderCode,
-      storeName: this.supabase.activeStore()?.name
-    });
-    this.orderSent.set(true);
+    const orderCode = this.whatsapp.generateOrderCode?.() ?? 'ORD-000000-000000';
+    const items = this.cart.items();
+    const hasMultiStoreItems = items.some((i) => !!i.product.uuid && !!i.product.storeId);
+
+    if (!hasMultiStoreItems) {
+      this.whatsapp.openOrder(order, items, this.cart.total(), {
+        orderCode,
+        storeName: this.supabase.activeStore?.()?.name
+      });
+      this.orderSent.set(true);
+      return;
+    }
+
+    this.submitting.set(true);
+    void this.supabase
+      .createPendingOrders?.(order, items, orderCode)
+      .then(() => {
+        this.whatsapp.openOrder(order, items, this.cart.total(), {
+          orderCode,
+          storeName: this.supabase.activeStore?.()?.name
+        });
+        this.orderSent.set(true);
+      })
+      .catch((err) => {
+        this.submitError.set(err instanceof Error ? err.message : 'No se pudo registrar el pedido.');
+      })
+      .finally(() => {
+        this.submitting.set(false);
+      });
   }
 
   finish(): void {

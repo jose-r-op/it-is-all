@@ -77,5 +77,13 @@ describe('WhatsappService', () => {
   it('formats prices using the configured currency', () => {
     expect(formatPrice(269700)).toMatch(/269[.,\s]?700/);
   });
+
+  it('generates ORD-YYMMDD-XXXXXX codes and includes store/orderCode when provided', () => {
+    const code = service.generateOrderCode(new Date(2026, 11, 25));
+    expect(code).toMatch(/^ORD-261225-[A-Z0-9]{6}$/);
+    const msg = service.buildMessage(form, items, 269700, { orderCode: code, storeName: 'Nocturne' });
+    expect(msg).toContain('🛍️ *NUEVO PEDIDO - Nocturne*');
+    expect(msg).toContain(`🧾 *Código:* ${code}`);
+  });
 });
 

@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { environment } from '../../../environments/environment';
 import { DEMO_PRODUCTS } from '../data/demo-products';
-import { DEFAULT_SIZE, Product, ProductRow, mapProductRow } from '../models/product.model';
+import { DEFAULT_SIZE, OrderCheckoutForm, Product, ProductRow, mapProductRow } from '../models/product.model';
 import {
   MultiProductRow,
   ProductMediaItem,
@@ -78,6 +78,45 @@ export class SupabaseService {
     if (this.usingDemoData()) return;
     const client = await this.getClient();
     await client.auth.signOut();
+  }
+
+  /** Registra pedidos multi-tienda en estado PENDIENTE validando precios/stock en servidor. */
+  async createPendingOrders(
+    form: OrderCheckoutForm,
+    items: Array<{ product: Product; selectedSize: string; quantity: number }>,
+    orderCode: string
+  ): Promise<void> {
+    if (this.usingDemoData()) return;
+    const mtItems = items.filter((i) => !!i.product.uuid && !!i.product.storeId);
+    if (!mtItems.length) return;
+
+    const byStore = new Map<string, typeof mtItems>();
+    for (const item of mtItems) {
+      const sid = item.product.storeId!;
+      const list = byStore.get(sid) ?? [];
+      list.push(item);
+      byStore.set(sid, list);
+    }
+
+    const client = await this.getClient();
+    let idx = 0;
+    for (const [storeId, storeItems] of byStore.entries()) {
+      const suffix = byStore.size > 1 ? `-${++idx}` : '';
+      const { error } = await client.rpc('create_pending_order', {
+        p_store_id: storeId,
+        p_order_code: `${orderCode}${suffix}`,
+        p_customer_name: form.customerName.trim(),
+        p_customer_phone: form.contactPhone.trim(),
+        p_shipping_address: form.address.trim(),
+        p_city: (form.city ?? '').trim(),
+        p_items: storeItems.map((i) => ({
+          product_id: i.product.uuid,
+          quantity: i.quantity,
+          selected_attributes: { size: i.selectedSize }
+        }))
+      });
+      if (error) throw error;
+    }
   }
 
   /** Descarga el catálogo global o el de una tienda específica (`/t/:storeSlug`). */

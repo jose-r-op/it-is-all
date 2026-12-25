@@ -247,3 +247,95 @@ BEGIN
   INSERT INTO public.shipments (order_id) VALUES (p_order_id) ON CONFLICT (order_id) DO NOTHING;
 END;
 $$;
+
+-- ==========================================
+-- RPC PÚBLICO PARA REGISTRAR PEDIDO PENDIENTE (VALIDADO EN SERVIDOR)
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.create_pending_order(
+  p_store_id uuid,
+  p_order_code text,
+  p_customer_name text,
+  p_customer_phone text,
+  p_shipping_address text,
+  p_city text,
+  p_items jsonb
+)
+RETURNS TABLE (order_id uuid, order_code text, total_cents bigint)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_store record;
+  v_elem jsonb;
+  v_product record;
+  v_qty integer;
+  v_subtotal bigint := 0;
+  v_commission bigint := 0;
+  v_net bigint := 0;
+  v_order_id uuid;
+BEGIN
+  IF p_items IS NULL OR jsonb_array_length(p_items) = 0 THEN
+    RAISE EXCEPTION 'El pedido no contiene productos';
+  END IF;
+
+  SELECT id, commission_bps, shipping_fee_cents, is_active
+  INTO v_store
+  FROM public.stores
+  WHERE id = p_store_id;
+
+  IF NOT FOUND OR NOT v_store.is_active THEN
+    RAISE EXCEPTION 'Tienda no disponible';
+  END IF;
+
+  -- Validar stock y calcular subtotal desde precios reales del servidor
+  FOR v_elem IN SELECT * FROM jsonb_array_elements(p_items)
+  LOOP
+    v_qty := COALESCE((v_elem ->> 'quantity')::integer, 0);
+    IF v_qty <= 0 THEN
+      RAISE EXCEPTION 'Cantidad inválida';
+    END IF;
+
+    SELECT id, price_cents, stock, is_active
+    INTO v_product
+    FROM public.mt_products
+    WHERE id = (v_elem ->> 'product_id')::uuid AND store_id = p_store_id;
+
+    IF NOT FOUND OR NOT v_product.is_active THEN
+      RAISE EXCEPTION 'Producto no disponible en esta tienda';
+    END IF;
+    IF v_product.stock < v_qty THEN
+      RAISE EXCEPTION 'Stock insuficiente para producto %', v_product.id;
+    END IF;
+
+    v_subtotal := v_subtotal + (v_product.price_cents * v_qty);
+  END LOOP;
+
+  v_commission := (v_subtotal * v_store.commission_bps) / 10000;
+  v_net := v_subtotal - v_commission - v_store.shipping_fee_cents;
+
+  INSERT INTO public.orders (
+    order_code, store_id, customer_name, customer_phone,
+    shipping_address, city, subtotal_cents, commission_cents,
+    shipping_fee_cents, net_to_store_cents, status
+  ) VALUES (
+    p_order_code, p_store_id, p_customer_name, p_customer_phone,
+    p_shipping_address, COALESCE(NULLIF(trim(p_city), ''), 'Colombia'),
+    v_subtotal, v_commission, v_store.shipping_fee_cents, v_net, 'PENDIENTE'
+  )
+  RETURNING id INTO v_order_id;
+
+  INSERT INTO public.order_items (order_id, product_id, quantity, unit_price_cents, selected_attributes)
+  SELECT
+    v_order_id,
+    p.id,
+    (elem ->> 'quantity')::integer,
+    p.price_cents,
+    COALESCE(elem -> 'selected_attributes', '{}'::jsonb)
+  FROM jsonb_array_elements(p_items) AS elem
+  JOIN public.mt_products p ON p.id = (elem ->> 'product_id')::uuid;
+
+  RETURN QUERY SELECT v_order_id, p_order_code, (v_subtotal + v_store.shipping_fee_cents);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.create_pending_order(uuid, text, text, text, text, text, jsonb) TO anon, authenticated;
