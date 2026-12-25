@@ -2,9 +2,23 @@ import { Injectable, signal } from '@angular/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { environment } from '../../../environments/environment';
 import { DEMO_PRODUCTS } from '../data/demo-products';
-import { Product, ProductRow, mapProductRow } from '../models/product.model';
+import { DEFAULT_SIZE, Product, ProductRow, mapProductRow } from '../models/product.model';
+import {
+  MultiProductRow,
+  ProductMediaItem,
+  StoreProfile,
+  StoreRow,
+  formatCategoryLabel,
+  mapStoreRow,
+  stableNumericIdFromUuid
+} from '../models/store.model';
 
 const PRODUCT_COLUMNS = 'id, name, description, price, category, sizes, image_url, available, featured, created_at';
+const STORE_COLUMNS =
+  'id, slug, name, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, is_active, created_at';
+const MT_PRODUCT_COLUMNS =
+  'id, store_id, category, name, description, price_cents, stock, attributes, is_active, featured, created_at';
+const MEDIA_COLUMNS = 'id, product_id, media_type, thumb_url, detail_url, duration_ms, sort_order';
 
 export function isSupabaseConfigured(url: string = environment.supabaseUrl, key: string = environment.supabaseAnonKey): boolean {
   return /^https:\/\/.+/.test(url) && !!key && !key.startsWith('TU_');
@@ -13,6 +27,8 @@ export function isSupabaseConfigured(url: string = environment.supabaseUrl, key:
 @Injectable({ providedIn: 'root' })
 export class SupabaseService {
   readonly products = signal<Product[]>([]);
+  readonly activeStore = signal<StoreProfile | null>(null);
+  readonly storesList = signal<StoreProfile[]>([]);
   readonly isLoading = signal(true);
   readonly error = signal<string | null>(null);
   readonly usingDemoData = signal(!isSupabaseConfigured());
@@ -64,28 +80,71 @@ export class SupabaseService {
     await client.auth.signOut();
   }
 
-  /** Descarga el catálogo disponible (destacados primero, luego más recientes). */
-  async loadProducts(): Promise<void> {
+  /** Descarga el catálogo global o el de una tienda específica (`/t/:storeSlug`). */
+  async loadProducts(storeSlug?: string): Promise<void> {
     const seq = ++this.loadSeq;
     this.isLoading.set(true);
     this.error.set(null);
+
     try {
-      let list: Product[];
       if (this.usingDemoData()) {
         await this.delay(this.demoDelayMs);
-        list = DEMO_PRODUCTS.filter((p) => p.available);
-      } else {
-        const client = await this.getClient();
-        const { data, error } = await client
+        this.activeStore.set(null);
+        const list = DEMO_PRODUCTS.filter((p) => p.available);
+        if (seq === this.loadSeq) this.products.set(list);
+        return;
+      }
+
+      const client = await this.getClient();
+
+      if (storeSlug) {
+        const { data: storeData, error: storeErr } = await client
+          .from('stores')
+          .select(STORE_COLUMNS)
+          .eq('slug', storeSlug)
+          .eq('is_active', true)
+          .maybeSingle();
+
+        if (storeErr) throw storeErr;
+        if (!storeData) {
+          if (seq === this.loadSeq) {
+            this.activeStore.set(null);
+            this.products.set([]);
+            this.error.set(`No encontramos una tienda activa con el enlace "/t/${storeSlug}".`);
+          }
+          return;
+        }
+
+        const store = mapStoreRow(storeData as StoreRow);
+        if (seq === this.loadSeq) this.activeStore.set(store);
+
+        const mtProducts = await this.fetchMultiProducts(client, store.id, store);
+        if (seq === this.loadSeq) this.products.set(mtProducts);
+        return;
+      }
+
+      // Marketplace global ('/'): mantiene catálogo base + tiendas activas disponibles
+      this.activeStore.set(null);
+      const [{ data, error }, storesRes] = await Promise.all([
+        client
           .from('products')
           .select(PRODUCT_COLUMNS)
           .eq('available', true)
           .order('featured', { ascending: false })
-          .order('created_at', { ascending: false });
-        if (error) throw error;
-        list = ((data ?? []) as ProductRow[]).map(mapProductRow);
-      }
-      if (seq === this.loadSeq) this.products.set(list);
+          .order('created_at', { ascending: false }),
+        client.from('stores').select(STORE_COLUMNS).eq('is_active', true).order('created_at', { ascending: false })
+      ]);
+
+      if (error) throw error;
+      const baseList = ((data ?? []) as ProductRow[]).map(mapProductRow);
+
+      const stores = storesRes.error ? [] : ((storesRes.data ?? []) as StoreRow[]).map(mapStoreRow);
+      if (seq === this.loadSeq) this.storesList.set(stores);
+
+      const storeById = new Map(stores.map((s) => [s.id, s]));
+      const mtList = await this.fetchMultiProducts(client, undefined, undefined, storeById);
+
+      if (seq === this.loadSeq) this.products.set([...mtList, ...baseList]);
     } catch (err) {
       console.error('[SupabaseService] Error cargando productos', err);
       if (seq === this.loadSeq) this.error.set('No pudimos cargar el catálogo. Revisa tu conexión e intenta de nuevo.');
@@ -94,27 +153,158 @@ export class SupabaseService {
     }
   }
 
+  private async fetchMultiProducts(
+    client: SupabaseClient,
+    storeId?: string,
+    singleStore?: StoreProfile,
+    storeMap?: Map<string, StoreProfile>
+  ): Promise<Product[]> {
+    let query = client
+      .from('mt_products')
+      .select(MT_PRODUCT_COLUMNS)
+      .eq('is_active', true)
+      .gt('stock', 0)
+      .order('featured', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(61);
+
+    if (storeId) query = query.eq('store_id', storeId);
+
+    const { data, error } = await query;
+    // Si la migración multi-tenant aún no se ejecuta en la DB, no rompe el storefront base
+    if (error || !data?.length) return [];
+
+    const rows = data as MultiProductRow[];
+    const productIds = rows.map((r) => r.id);
+
+    const { data: mediaData } = await client
+      .from('product_media')
+      .select(MEDIA_COLUMNS)
+      .in('product_id', productIds)
+      .order('sort_order', { ascending: true });
+
+    const mediaByProduct = new Map<string, ProductMediaItem[]>();
+    for (const m of (mediaData ?? []) as Array<{
+      id: string;
+      product_id: string;
+      media_type: 'image' | 'video';
+      thumb_url: string | null;
+      detail_url: string;
+      duration_ms: number | null;
+      sort_order: number;
+    }>) {
+      const list = mediaByProduct.get(m.product_id) ?? [];
+      list.push({
+        id: m.id,
+        productId: m.product_id,
+        mediaType: m.media_type,
+        thumbUrl: m.thumb_url,
+        detailUrl: m.detail_url,
+        durationMs: m.duration_ms,
+        sortOrder: m.sort_order
+      });
+      mediaByProduct.set(m.product_id, list);
+    }
+
+    return rows.map((r) => {
+      const media = mediaByProduct.get(r.id) ?? [];
+      const firstImage = media.find((m) => m.mediaType === 'image');
+      const attrs = r.attributes ?? {};
+      const rawSizes = Array.isArray(attrs['sizes']) ? attrs['sizes'].map(String) : [];
+      const store = singleStore ?? storeMap?.get(r.store_id);
+
+      return {
+        id: stableNumericIdFromUuid(r.id),
+        uuid: r.id,
+        storeId: r.store_id,
+        storeSlug: store?.slug,
+        storeName: store?.name,
+        name: r.name,
+        description: r.description,
+        price: Math.round(r.price_cents / 100),
+        category: formatCategoryLabel(r.category),
+        sizes: rawSizes.length ? rawSizes : [DEFAULT_SIZE],
+        imageUrl: firstImage?.thumbUrl || firstImage?.detailUrl || '/assets/products/product-1.jpeg',
+        available: r.is_active && r.stock > 0,
+        featured: r.featured,
+        badge: store ? store.styleTag : undefined,
+        tagline: this.buildAttributesTagline(attrs),
+        stock: r.stock,
+        attributes: attrs,
+        media,
+        createdAt: r.created_at
+      };
+    });
+  }
+
+  private buildAttributesTagline(attrs: Record<string, unknown>): string | undefined {
+    const parts: string[] = [];
+    if (attrs['volume_ml']) parts.push(`${attrs['volume_ml']}ml`);
+    if (attrs['concentration']) parts.push(String(attrs['concentration']));
+    if (attrs['material']) parts.push(String(attrs['material']));
+    if (attrs['diameter_mm']) parts.push(`${attrs['diameter_mm']}mm`);
+    if (attrs['fit']) parts.push(String(attrs['fit']));
+    return parts.length ? parts.join(' / ') : undefined;
+  }
+
   /**
    * Devuelve las versiones actuales y DISPONIBLES de los productos indicados.
    * Un id ausente en la respuesta significa que ya no está disponible.
    * Devuelve `null` si no se pudo verificar (error de red), para no vaciar el carrito por error.
    */
-  async fetchAvailableByIds(ids: number[]): Promise<Product[] | null> {
+  async fetchAvailableByIds(ids: number[], uuids: string[] = []): Promise<Product[] | null> {
     const unique = Array.from(new Set(ids));
-    if (!unique.length) return [];
+    const uniqueUuids = Array.from(new Set(uuids.filter(Boolean)));
+    if (!unique.length && !uniqueUuids.length) return [];
     try {
       if (this.usingDemoData()) {
         await this.delay(Math.min(this.demoDelayMs, 400));
         return DEMO_PRODUCTS.filter((p) => p.available && unique.includes(p.id));
       }
       const client = await this.getClient();
-      const { data, error } = await client
-        .from('products')
-        .select(PRODUCT_COLUMNS)
-        .in('id', unique)
-        .eq('available', true);
-      if (error) throw error;
-      return ((data ?? []) as ProductRow[]).map(mapProductRow);
+      const results: Product[] = [];
+
+      if (unique.length) {
+        const { data, error } = await client
+          .from('products')
+          .select(PRODUCT_COLUMNS)
+          .in('id', unique)
+          .eq('available', true);
+        if (error) throw error;
+        results.push(...((data ?? []) as ProductRow[]).map(mapProductRow));
+      }
+
+      if (uniqueUuids.length) {
+        const { data: mtData } = await client
+          .from('mt_products')
+          .select(MT_PRODUCT_COLUMNS)
+          .in('id', uniqueUuids)
+          .eq('is_active', true)
+          .gt('stock', 0);
+
+        for (const r of (mtData ?? []) as MultiProductRow[]) {
+          const attrs = r.attributes ?? {};
+          const rawSizes = Array.isArray(attrs['sizes']) ? attrs['sizes'].map(String) : [];
+          results.push({
+            id: stableNumericIdFromUuid(r.id),
+            uuid: r.id,
+            storeId: r.store_id,
+            name: r.name,
+            description: r.description,
+            price: Math.round(r.price_cents / 100),
+            category: formatCategoryLabel(r.category),
+            sizes: rawSizes.length ? rawSizes : [DEFAULT_SIZE],
+            imageUrl: '/assets/products/product-1.jpeg',
+            available: r.is_active && r.stock > 0,
+            featured: r.featured,
+            stock: r.stock,
+            attributes: attrs,
+            createdAt: r.created_at
+          });
+        }
+      }
+
+      return results;
     } catch (err) {
       console.error('[SupabaseService] Error verificando disponibilidad', err);
       return null;

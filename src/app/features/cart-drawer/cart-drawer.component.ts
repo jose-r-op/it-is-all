@@ -4,6 +4,7 @@ import { environment } from '../../../environments/environment';
 import { OrderCheckoutForm } from '../../core/models/product.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { CartService } from '../../core/services/cart.service';
+import { SupabaseService } from '../../core/services/supabase.service';
 import { WhatsappService } from '../../core/services/whatsapp.service';
 import { CartItemSkeletonComponent, CartSummarySkeletonComponent } from '../../shared/components/skeletons/cart-item-skeleton.component';
 
@@ -284,6 +285,7 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
 })
 export class CartDrawerComponent {
   readonly cart = inject(CartService);
+  private readonly supabase = inject(SupabaseService);
   private readonly whatsapp = inject(WhatsappService);
   private readonly fb = inject(FormBuilder);
 
@@ -334,7 +336,11 @@ export class CartDrawerComponent {
     this.form.markAllAsTouched();
     if (this.form.invalid || this.cart.isEmpty() || this.cart.isCartLoading()) return;
     const order: OrderCheckoutForm = this.form.getRawValue();
-    this.whatsapp.openOrder(order, this.cart.items(), this.cart.total());
+    const orderCode = this.whatsapp.generateOrderCode();
+    this.whatsapp.openOrder(order, this.cart.items(), this.cart.total(), {
+      orderCode,
+      storeName: this.supabase.activeStore()?.name
+    });
     this.orderSent.set(true);
   }
 

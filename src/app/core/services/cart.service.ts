@@ -105,21 +105,25 @@ export class CartService {
    * Las no disponibles se retiran del carrito y se avisa al cliente.
    */
   async refreshFromServer(): Promise<void> {
-    const ids = this._items().map((i) => i.product.id);
-    if (!ids.length) return;
+    const itemsSnapshot = this._items();
+    const ids = itemsSnapshot.filter((i) => !i.product.uuid).map((i) => i.product.id);
+    const uuids = itemsSnapshot.map((i) => i.product.uuid).filter((u): u is string => !!u);
+    const trackedKeys = new Set(itemsSnapshot.map((i) => i.product.uuid ?? String(i.product.id)));
+    if (!trackedKeys.size) return;
     const seq = ++this.refreshSeq;
     this.isCartLoading.set(true);
     try {
-      const fresh = await this.supabase.fetchAvailableByIds(ids);
+      const fresh = await this.supabase.fetchAvailableByIds(ids, uuids);
       if (fresh === null || seq !== this.refreshSeq) return; // sin verificación: conservar carrito
-      const byId = new Map(fresh.map((p) => [p.id, p]));
+      const byKey = new Map(fresh.map((p) => [p.uuid ?? String(p.id), p]));
       const removed: string[] = [];
       // Usar el estado ACTUAL (el cliente pudo agregar prendas mientras tanto).
       const next: CartItem[] = [];
       for (const item of this._items()) {
-        const product = byId.get(item.product.id);
-        if (product) next.push({ ...item, product });
-        else if (ids.includes(item.product.id)) removed.push(`${item.product.name} (${item.selectedSize})`);
+        const lookup = item.product.uuid ?? String(item.product.id);
+        const product = byKey.get(lookup);
+        if (product) next.push({ ...item, product: { ...item.product, ...product, imageUrl: product.uuid ? item.product.imageUrl : product.imageUrl } });
+        else if (trackedKeys.has(lookup)) removed.push(`${item.product.name} (${item.selectedSize})`);
         else next.push(item);
       }
       this.commit(next);

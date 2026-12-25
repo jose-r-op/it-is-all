@@ -1,0 +1,120 @@
+export type StoreAccentPreset = 'chrome' | 'bone' | 'champagne' | 'steel_blue' | 'dark_crimson';
+
+export type StoreStyleTag =
+  | 'URBANO'
+  | 'FORMAL / TRABAJO'
+  | 'PERFUMERÍA'
+  | 'RELOJERÍA'
+  | 'ACCESORIOS'
+  | 'DARK / GÓTICO';
+
+export type ProductCategory =
+  | 'ropa'
+  | 'sneakers'
+  | 'lociones'
+  | 'relojes'
+  | 'gorras'
+  | 'gafas'
+  | 'accesorios';
+
+export type OrderStatus =
+  | 'PENDIENTE'
+  | 'CONFIRMADO'
+  | 'RECOGIDO_EN_TIENDA'
+  | 'EN_RUTA'
+  | 'ENTREGADO'
+  | 'CANCELADO';
+
+export type SettlementCycle = 'direct' | 'weekly' | 'biweekly';
+
+export interface StoreRow {
+  id: string;
+  slug: string;
+  name: string;
+  style_tag: StoreStyleTag;
+  accent_preset: StoreAccentPreset;
+  logo_url: string | null;
+  banner_url: string | null;
+  commission_bps: number;
+  shipping_fee_cents: number;
+  settlement_cycle: SettlementCycle;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface StoreProfile {
+  id: string;
+  slug: string;
+  name: string;
+  styleTag: StoreStyleTag;
+  accentPreset: StoreAccentPreset;
+  logoUrl: string | null;
+  bannerUrl: string | null;
+  commissionBps: number;
+  shippingFeeCents: number;
+  settlementCycle: SettlementCycle;
+  isActive: boolean;
+}
+
+export interface ProductMediaItem {
+  id: string;
+  productId: string;
+  mediaType: 'image' | 'video';
+  thumbUrl: string | null;
+  detailUrl: string;
+  durationMs: number | null;
+  sortOrder: number;
+}
+
+export interface MultiProductRow {
+  id: string;
+  store_id: string;
+  category: ProductCategory;
+  name: string;
+  description: string | null;
+  price_cents: number;
+  stock: number;
+  attributes: Record<string, unknown> | null;
+  is_active: boolean;
+  featured: boolean;
+  created_at: string;
+}
+
+export function mapStoreRow(row: StoreRow): StoreProfile {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    styleTag: row.style_tag,
+    accentPreset: row.accent_preset,
+    logoUrl: row.logo_url,
+    bannerUrl: row.banner_url,
+    commissionBps: Number(row.commission_bps ?? 1000),
+    shippingFeeCents: Number(row.shipping_fee_cents ?? 0),
+    settlementCycle: row.settlement_cycle ?? 'weekly',
+    isActive: row.is_active !== false
+  };
+}
+
+/** Convierte un UUID en un entero positivo estable para mantener compatibilidad con CartItem.key. */
+export function stableNumericIdFromUuid(uuid: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < uuid.length; i++) {
+    hash ^= uuid.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) + 100000;
+}
+
+export function formatCategoryLabel(category: ProductCategory): string {
+  const labels: Record<ProductCategory, string> = {
+    ropa: 'ROPA',
+    sneakers: 'SNEAKERS',
+    lociones: 'LOCIONES',
+    relojes: 'RELOJES',
+    gorras: 'GORRAS',
+    gafas: 'GAFAS',
+    accesorios: 'ACCESORIOS'
+  };
+  return labels[category] ?? String(category).toUpperCase();
+}

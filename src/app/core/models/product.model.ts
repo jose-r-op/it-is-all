@@ -1,3 +1,5 @@
+import { ProductMediaItem } from './store.model';
+
 /** Fila tal como existe en la tabla `public.products` de Supabase. */
 export interface ProductRow {
   id: number;
@@ -30,6 +32,14 @@ export interface Product {
   tagline?: string;
   symbol?: string;
   createdAt: string;
+  /** Metadatos opcionales para productos multi-tienda (`mt_products`). */
+  uuid?: string;
+  storeId?: string;
+  storeSlug?: string;
+  storeName?: string;
+  stock?: number;
+  attributes?: Record<string, unknown>;
+  media?: ProductMediaItem[];
 }
 
 export interface CartItem {
