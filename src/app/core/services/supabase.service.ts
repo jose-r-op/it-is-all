@@ -185,15 +185,18 @@ export class SupabaseService {
 
       // Marketplace global ('/'): mantiene catálogo base + tiendas activas disponibles
       this.activeStore.set(null);
-      const [{ data, error }, storesRes] = await Promise.all([
-        client
-          .from('products')
-          .select(PRODUCT_COLUMNS)
-          .eq('available', true)
-          .order('featured', { ascending: false })
-          .order('created_at', { ascending: false }),
-        client.from('stores').select(STORE_COLUMNS).eq('is_active', true).order('created_at', { ascending: false })
-      ]);
+      const [{ data, error }, storesRes] = await this.withTimeout(
+        Promise.all([
+          client
+            .from('products')
+            .select(PRODUCT_COLUMNS)
+            .eq('available', true)
+            .order('featured', { ascending: false })
+            .order('created_at', { ascending: false }),
+          client.from('stores').select(STORE_COLUMNS).eq('is_active', true).order('created_at', { ascending: false })
+        ]),
+        6000
+      );
 
       if (error) throw error;
       const baseList = ((data ?? []) as ProductRow[]).map(mapProductRow);
@@ -422,6 +425,13 @@ export class SupabaseService {
 
   private delay(ms: number): Promise<void> {
     return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+  }
+
+  private withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return Promise.race([
+      promise,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Tiempo de espera agotado con Supabase')), ms))
+    ]);
   }
 }
 
