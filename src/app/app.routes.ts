@@ -18,6 +18,11 @@ export const routes: Routes = [
       import('./features/storefront/storefront.component').then((m) => m.StorefrontComponent)
   },
   {
+    path: 'login',
+    loadComponent: () =>
+      import('./features/auth/login.component').then((m) => m.LoginComponent)
+  },
+  {
     path: 'tienda-admin',
     canActivate: [roleGuard(['store_admin'])],
     loadComponent: () =>

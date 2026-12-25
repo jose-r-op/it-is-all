@@ -24,16 +24,44 @@ export class SupabaseService {
   private loadSeq = 0;
 
   /** Carga perezosa del SDK para no inflar el bundle inicial. */
-  private getClient(): Promise<SupabaseClient> {
+  async getClient(): Promise<SupabaseClient> {
     if (!this.clientPromise) {
       const cleanUrl = environment.supabaseUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
       this.clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
         createClient(cleanUrl, environment.supabaseAnonKey, {
-          auth: { persistSession: false, autoRefreshToken: false }
+          auth: { persistSession: true, autoRefreshToken: true }
         })
       );
     }
     return this.clientPromise;
+  }
+
+  async getSessionRole(): Promise<{ role: string | null; storeId: string | null }> {
+    if (this.usingDemoData()) return { role: null, storeId: null };
+    const client = await this.getClient();
+    const { data } = await client.auth.getSession();
+    const appMeta = data.session?.user?.app_metadata as { role?: string; store_id?: string } | undefined;
+    return {
+      role: appMeta?.role ?? null,
+      storeId: appMeta?.store_id ?? null
+    };
+  }
+
+  async signIn(email: string, password: string): Promise<{ role: string | null; error: string | null }> {
+    if (this.usingDemoData()) {
+      return { role: null, error: 'Supabase no está configurado en este entorno.' };
+    }
+    const client = await this.getClient();
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) return { role: null, error: error.message };
+    const role = (data.user?.app_metadata as { role?: string } | undefined)?.role ?? null;
+    return { role, error: null };
+  }
+
+  async signOut(): Promise<void> {
+    if (this.usingDemoData()) return;
+    const client = await this.getClient();
+    await client.auth.signOut();
   }
 
   /** Descarga el catálogo disponible (destacados primero, luego más recientes). */

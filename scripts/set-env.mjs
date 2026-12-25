@@ -13,13 +13,25 @@ if (isCI && (!supabaseUrl || !supabaseAnonKey)) {
   process.exit(1);
 }
 
+const effectiveUrl = supabaseUrl || 'https://jqzhqoutbgcttmbyklan.supabase.co';
+const effectiveKey = supabaseAnonKey || 'sb_publishable_gf9CLCmQ638lYICve2sz-A_jqIn1oQl';
+
 const targetPath = resolve('src/environments/environment.prod.ts');
 const content = `// Archivo autogenerado por scripts/set-env.mjs — NO editar ni commitear
 export const environment = {
   production: true,
-  supabaseUrl: '${supabaseUrl}',
-  supabaseAnonKey: '${supabaseAnonKey}',
-  whatsappNumber: '${whatsappNumber}'
+  storeName: 'IT IS ALL',
+  storeTagline: 'Streetwear sombrío, confección pesada y estética sin etiquetas.',
+  whatsappNumber: '${whatsappNumber}',
+  currencyCode: 'COP',
+  locale: 'es-CO',
+  paymentMethods: [
+    'Transferencia Bancolombia / Nequi / Daviplata',
+    'Efectivo Contraentrega (Pago al recibir)',
+    'Tarjeta Débito/Crédito (Link Wompi / MercadoPago)'
+  ],
+  supabaseUrl: '${effectiveUrl}',
+  supabaseAnonKey: '${effectiveKey}'
 };
 `;
 
