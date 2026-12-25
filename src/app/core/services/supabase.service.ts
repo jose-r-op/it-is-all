@@ -209,7 +209,23 @@ export class SupabaseService {
       if (seq === this.loadSeq) this.products.set([...mtList, ...baseList]);
     } catch (err) {
       console.error('[SupabaseService] Error cargando productos', err);
-      if (seq === this.loadSeq) this.error.set('No pudimos cargar el catálogo. Revisa tu conexión e intenta de nuevo.');
+      if (seq === this.loadSeq) {
+        if (this.demo.enabled) {
+          this.usingDemoData.set(true);
+          if (storeSlug) {
+            const demoStore = this.demo.stores().find((s) => s.slug === storeSlug) ?? null;
+            this.activeStore.set(demoStore);
+            this.products.set(this.mapDemoStoreProducts(demoStore));
+          } else {
+            this.activeStore.set(null);
+            this.storesList.set(this.demo.stores());
+            this.products.set(DEMO_PRODUCTS.filter((p) => p.available));
+          }
+          this.error.set(null);
+        } else {
+          this.error.set('No pudimos cargar el catálogo. Revisa tu conexión e intenta de nuevo.');
+        }
+      }
     } finally {
       if (seq === this.loadSeq) this.isLoading.set(false);
     }
