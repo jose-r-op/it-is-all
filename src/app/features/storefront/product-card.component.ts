@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Product } from '../../core/models/product.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { CartService } from '../../core/services/cart.service';
@@ -6,14 +7,14 @@ import { CartService } from '../../core/services/cart.service';
 @Component({
   selector: 'app-product-card',
   standalone: true,
-  imports: [PricePipe],
+  imports: [PricePipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
     @let p = product();
     <article class="group relative flex h-full flex-col overflow-hidden rounded-xl border border-white/10 bg-[#16161a] transition duration-300 hover:border-[#ff2a4b]/50 hover:shadow-[0_0_25px_rgba(255,42,75,0.15)]">
       <!-- Contenedor de Imagen -->
-      <div class="relative aspect-[3/4] w-full overflow-hidden bg-[#0c0c0e]">
+      <a [routerLink]="['/p', p.uuid || p.id]" class="relative block aspect-[3/4] w-full overflow-hidden bg-[#0c0c0e]">
         @if (!imageLoaded()) {
           <div class="skeleton-dark absolute inset-0" aria-hidden="true"></div>
         }
@@ -54,7 +55,7 @@ import { CartService } from '../../core/services/cart.service';
             {{ p.symbol }}
           </span>
         }
-      </div>
+      </a>
 
       <!-- Contenido / Info -->
       <div class="flex flex-1 flex-col gap-2 p-4">
