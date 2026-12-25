@@ -1,4 +1,4 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { environment } from '../../../environments/environment';
 import { DEMO_PRODUCTS } from '../data/demo-products';
@@ -12,6 +12,7 @@ import {
   mapStoreRow,
   stableNumericIdFromUuid
 } from '../models/store.model';
+import { DevDemoService } from './dev-demo.service';
 
 const PRODUCT_COLUMNS = 'id, name, description, price, category, sizes, image_url, available, featured, created_at';
 const STORE_COLUMNS =
@@ -26,6 +27,7 @@ export function isSupabaseConfigured(url: string = environment.supabaseUrl, key:
 
 @Injectable({ providedIn: 'root' })
 export class SupabaseService {
+  private readonly demo = inject(DevDemoService);
   readonly products = signal<Product[]>([]);
   readonly activeStore = signal<StoreProfile | null>(null);
   readonly storesList = signal<StoreProfile[]>([]);
@@ -128,7 +130,14 @@ export class SupabaseService {
     try {
       if (this.usingDemoData()) {
         await this.delay(this.demoDelayMs);
+        if (storeSlug && this.demo.enabled) {
+          const demoStore = this.demo.stores().find((s) => s.slug === storeSlug) ?? null;
+          this.activeStore.set(demoStore);
+          if (seq === this.loadSeq) this.products.set(this.mapDemoStoreProducts(demoStore));
+          return;
+        }
         this.activeStore.set(null);
+        if (this.demo.enabled) this.storesList.set(this.demo.stores());
         const list = DEMO_PRODUCTS.filter((p) => p.available);
         if (seq === this.loadSeq) this.products.set(list);
         return;
@@ -144,21 +153,33 @@ export class SupabaseService {
           .eq('is_active', true)
           .maybeSingle();
 
-        if (storeErr) throw storeErr;
-        if (!storeData) {
-          if (seq === this.loadSeq) {
-            this.activeStore.set(null);
-            this.products.set([]);
-            this.error.set(`No encontramos una tienda activa con el enlace "/t/${storeSlug}".`);
-          }
+        if (!storeErr && storeData) {
+          const store = mapStoreRow(storeData as StoreRow);
+          if (seq === this.loadSeq) this.activeStore.set(store);
+
+          const mtProducts = await this.fetchMultiProducts(client, store.id, store);
+          if (seq === this.loadSeq) this.products.set(mtProducts);
           return;
         }
 
-        const store = mapStoreRow(storeData as StoreRow);
-        if (seq === this.loadSeq) this.activeStore.set(store);
+        // Fallback demo local en ng serve cuando la migración aún no existe en Supabase
+        if (this.demo.enabled) {
+          const demoStore = this.demo.stores().find((s) => s.slug === storeSlug) ?? null;
+          if (demoStore) {
+            if (seq === this.loadSeq) {
+              this.activeStore.set(demoStore);
+              this.products.set(this.mapDemoStoreProducts(demoStore));
+            }
+            return;
+          }
+        }
 
-        const mtProducts = await this.fetchMultiProducts(client, store.id, store);
-        if (seq === this.loadSeq) this.products.set(mtProducts);
+        if (storeErr) throw storeErr;
+        if (seq === this.loadSeq) {
+          this.activeStore.set(null);
+          this.products.set([]);
+          this.error.set(`No encontramos una tienda activa con el enlace "/t/${storeSlug}".`);
+        }
         return;
       }
 
@@ -178,7 +199,9 @@ export class SupabaseService {
       const baseList = ((data ?? []) as ProductRow[]).map(mapProductRow);
 
       const stores = storesRes.error ? [] : ((storesRes.data ?? []) as StoreRow[]).map(mapStoreRow);
-      if (seq === this.loadSeq) this.storesList.set(stores);
+      if (seq === this.loadSeq) {
+        this.storesList.set(stores.length || !this.demo.enabled ? stores : this.demo.stores());
+      }
 
       const storeById = new Map(stores.map((s) => [s.id, s]));
       const mtList = await this.fetchMultiProducts(client, undefined, undefined, storeById);
@@ -274,6 +297,37 @@ export class SupabaseService {
         createdAt: r.created_at
       };
     });
+  }
+
+  private mapDemoStoreProducts(store: StoreProfile | null): Product[] {
+    if (!store) return [];
+    return this.demo
+      .mtProducts()
+      .filter((p) => p.store_id === store.id && p.is_active)
+      .map((r) => {
+        const attrs = r.attributes ?? {};
+        const rawSizes = Array.isArray(attrs['sizes']) ? attrs['sizes'].map(String) : [];
+        return {
+          id: stableNumericIdFromUuid(r.id),
+          uuid: r.id,
+          storeId: r.store_id,
+          storeSlug: store.slug,
+          storeName: store.name,
+          name: r.name,
+          description: r.description,
+          price: Math.round(r.price_cents / 100),
+          category: formatCategoryLabel(r.category),
+          sizes: rawSizes.length ? rawSizes : [DEFAULT_SIZE],
+          imageUrl: r.imageUrl,
+          available: r.is_active && r.stock > 0,
+          featured: r.featured,
+          badge: store.styleTag,
+          tagline: this.buildAttributesTagline(attrs),
+          stock: r.stock,
+          attributes: attrs,
+          createdAt: r.created_at
+        };
+      });
   }
 
   private buildAttributesTagline(attrs: Record<string, unknown>): string | undefined {

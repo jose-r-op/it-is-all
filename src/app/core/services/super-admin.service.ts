@@ -8,6 +8,7 @@ import {
   StoreStyleTag,
   mapStoreRow
 } from '../models/store.model';
+import { DevDemoService } from './dev-demo.service';
 import { SupabaseService } from './supabase.service';
 
 export interface SuperOrderRow {
@@ -62,6 +63,11 @@ const SETTLEMENT_COLUMNS =
 @Injectable({ providedIn: 'root' })
 export class SuperAdminService {
   private readonly supabase = inject(SupabaseService);
+  private readonly demo = inject(DevDemoService);
+
+  private get isDemoMode(): boolean {
+    return this.demo.enabled && this.demo.activeRole() === 'super_admin';
+  }
 
   readonly stores = signal<StoreProfile[]>([]);
   readonly orders = signal<SuperOrderRow[]>([]);
@@ -73,6 +79,14 @@ export class SuperAdminService {
   async loadAll(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
+
+    if (this.isDemoMode) {
+      this.stores.set(this.demo.stores());
+      this.orders.set(this.demo.superOrders());
+      this.settlements.set(this.demo.superSettlements());
+      this.loading.set(false);
+      return;
+    }
 
     try {
       const client = await this.supabase.getClient();
@@ -99,6 +113,31 @@ export class SuperAdminService {
   async createStore(input: CreateStoreInput): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
+
+    if (this.isDemoMode) {
+      const cleanSlug = input.slug
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const newStore: StoreProfile = {
+        id: `demo-${Date.now()}`,
+        slug: cleanSlug,
+        name: input.name.trim(),
+        styleTag: input.styleTag,
+        accentPreset: input.accentPreset,
+        logoUrl: input.logoUrl?.trim() || '/assets/products/product-1.jpeg',
+        bannerUrl: input.bannerUrl?.trim() || '/assets/products/product-5.jpeg',
+        commissionBps: Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100),
+        shippingFeeCents: Math.round(Math.max(0, input.shippingFeeCop) * 100),
+        settlementCycle: input.settlementCycle,
+        isActive: true
+      };
+      this.demo.stores.update((list) => [newStore, ...list]);
+      await this.loadAll();
+      this.busy.set(false);
+      return;
+    }
 
     try {
       const client = await this.supabase.getClient();
@@ -131,6 +170,13 @@ export class SuperAdminService {
   }
 
   async toggleStoreActive(store: StoreProfile): Promise<void> {
+    if (this.isDemoMode) {
+      this.demo.stores.update((list) =>
+        list.map((s) => (s.id === store.id ? { ...s, isActive: !s.isActive } : s))
+      );
+      this.stores.set(this.demo.stores());
+      return;
+    }
     const client = await this.supabase.getClient();
     const { error } = await client
       .from('stores')
@@ -147,6 +193,13 @@ export class SuperAdminService {
 
   /** Descuenta stock atómicamente en PostgreSQL (ORDER BY product_id ASC FOR UPDATE). */
   async confirmOrderAtomic(orderId: string): Promise<void> {
+    if (this.isDemoMode) {
+      this.demo.superOrders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, status: 'CONFIRMADO' } : o))
+      );
+      this.orders.set(this.demo.superOrders());
+      return;
+    }
     this.busy.set(true);
     this.error.set(null);
     try {
@@ -162,6 +215,13 @@ export class SuperAdminService {
   }
 
   async updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
+    if (this.isDemoMode) {
+      this.demo.superOrders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, status } : o))
+      );
+      this.orders.set(this.demo.superOrders());
+      return;
+    }
     const client = await this.supabase.getClient();
     const { error } = await client.from('orders').update({ status }).eq('id', orderId);
     if (error) {
@@ -211,6 +271,25 @@ export class SuperAdminService {
         { gross: 0, commission: 0, shipping: 0, net: 0 }
       );
 
+      if (this.isDemoMode) {
+        const newSettlement: SuperSettlementRow = {
+          id: `set-demo-${Date.now()}`,
+          store_id: storeId,
+          period_start: periodStart,
+          period_end: periodEnd,
+          gross_cents: totals.gross,
+          commission_cents: totals.commission,
+          shipping_cents: totals.shipping,
+          net_paid_cents: totals.net,
+          status: 'PENDIENTE',
+          paid_at: null,
+          created_at: new Date().toISOString()
+        };
+        this.demo.superSettlements.update((list) => [newSettlement, ...list]);
+        await this.loadAll();
+        return;
+      }
+
       const client = await this.supabase.getClient();
       const { error } = await client.from('settlements').insert({
         store_id: storeId,
@@ -233,8 +312,15 @@ export class SuperAdminService {
   }
 
   async markSettlementPaid(settlementId: string): Promise<void> {
-    const client = await this.supabase.getClient();
     const paidAt = new Date().toISOString();
+    if (this.isDemoMode) {
+      this.demo.superSettlements.update((list) =>
+        list.map((s) => (s.id === settlementId ? { ...s, status: 'PAGADO', paid_at: paidAt } : s))
+      );
+      this.settlements.set(this.demo.superSettlements());
+      return;
+    }
+    const client = await this.supabase.getClient();
     const { error } = await client
       .from('settlements')
       .update({ status: 'PAGADO', paid_at: paidAt })

@@ -1,5 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { MultiProductRow, OrderStatus, ProductCategory, ProductMediaItem } from '../models/store.model';
+import { DevDemoService } from './dev-demo.service';
 import { MediaCompressionService } from './media-compression.service';
 import { SupabaseService } from './supabase.service';
 
@@ -52,6 +53,11 @@ const SETTLEMENT_COLUMNS =
 export class StoreAdminService {
   private readonly supabase = inject(SupabaseService);
   private readonly compressor = inject(MediaCompressionService);
+  private readonly demo = inject(DevDemoService);
+
+  private get isDemoMode(): boolean {
+    return this.demo.enabled && this.demo.activeRole() === 'store_admin';
+  }
 
   readonly storeId = signal<string | null>(null);
   readonly products = signal<MultiProductRow[]>([]);
@@ -65,6 +71,16 @@ export class StoreAdminService {
   async loadDashboard(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
+
+    if (this.isDemoMode) {
+      this.storeId.set('demo-store-1');
+      this.products.set(this.demo.mtProducts().filter((p) => p.store_id === 'demo-store-1'));
+      this.orders.set(this.demo.getStoreOrdersForDemo());
+      this.settlements.set(this.demo.getStoreSettlementsForDemo());
+      this.mediaByProduct.set({});
+      this.loading.set(false);
+      return;
+    }
 
     try {
       const { storeId } = await this.supabase.getSessionRole();
@@ -157,6 +173,27 @@ export class StoreAdminService {
 
     this.saving.set(true);
     this.error.set(null);
+
+    if (this.isDemoMode) {
+      const demoRow: MultiProductRow & { imageUrl: string } = {
+        id: crypto.randomUUID(),
+        store_id: sid,
+        category: input.category,
+        name: input.name.trim(),
+        description: input.description.trim() || null,
+        price_cents: Math.round(input.priceCop * 100),
+        stock: Math.max(0, Math.floor(input.stock)),
+        attributes: input.attributes,
+        is_active: true,
+        featured: input.featured,
+        created_at: new Date().toISOString(),
+        imageUrl: '/assets/products/product-1.jpeg'
+      };
+      this.demo.mtProducts.update((list) => [demoRow, ...list]);
+      await this.loadDashboard();
+      this.saving.set(false);
+      return;
+    }
 
     try {
       const client = await this.supabase.getClient();
@@ -263,6 +300,12 @@ export class StoreAdminService {
   }
 
   async toggleProductActive(product: MultiProductRow): Promise<void> {
+    if (this.isDemoMode) {
+      this.products.update((list) =>
+        list.map((p) => (p.id === product.id ? { ...p, is_active: !p.is_active } : p))
+      );
+      return;
+    }
     const client = await this.supabase.getClient();
     const { error } = await client
       .from('mt_products')
@@ -279,6 +322,12 @@ export class StoreAdminService {
 
   async updateStock(product: MultiProductRow, stock: number): Promise<void> {
     const safeStock = Math.max(0, Math.floor(stock));
+    if (this.isDemoMode) {
+      this.products.update((list) =>
+        list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
+      );
+      return;
+    }
     const client = await this.supabase.getClient();
     const { error } = await client
       .from('mt_products')

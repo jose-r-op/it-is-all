@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
+import { DevDemoService } from '../../core/services/dev-demo.service';
 import { SupabaseService } from '../../core/services/supabase.service';
 
 @Component({
@@ -58,6 +59,35 @@ import { SupabaseService } from '../../core/services/supabase.service';
           </button>
         </form>
 
+        @if (demo.enabled) {
+          <div class="border-t border-dark-border pt-4 space-y-2">
+            <p class="text-[10px] font-mono uppercase tracking-widest text-zinc-400 text-center">
+              Vista Demo Local (solo ng serve)
+            </p>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                (click)="enterDemo('super_admin')"
+                class="py-2 px-3 rounded border border-white/20 bg-dark-surface text-[11px] font-mono uppercase text-white hover:border-white/50 transition"
+              >
+                Demo SuperAdmin
+              </button>
+              <button
+                type="button"
+                (click)="enterDemo('store_admin')"
+                class="py-2 px-3 rounded border border-white/20 bg-dark-surface text-[11px] font-mono uppercase text-white hover:border-white/50 transition"
+              >
+                Demo Tienda Admin
+              </button>
+            </div>
+            <div class="flex flex-wrap justify-center gap-2 pt-1 text-[10px] font-mono text-zinc-400">
+              <a routerLink="/t/nocturne-studio" class="underline hover:text-white">/t/nocturne-studio</a>
+              <a routerLink="/t/aura-parfum" class="underline hover:text-white">/t/aura-parfum</a>
+              <a routerLink="/t/chronos-vault" class="underline hover:text-white">/t/chronos-vault</a>
+            </div>
+          </div>
+        }
+
         <div class="text-center">
           <a routerLink="/" class="text-xs text-zinc-400 hover:text-white transition">← Volver al catálogo</a>
         </div>
@@ -68,6 +98,7 @@ import { SupabaseService } from '../../core/services/supabase.service';
 export class LoginComponent {
   private readonly supabase = inject(SupabaseService);
   private readonly router = inject(Router);
+  readonly demo = inject(DevDemoService);
 
   email = '';
   password = '';
@@ -93,5 +124,10 @@ export class LoginComponent {
     } else {
       this.errorMsg.set('Tu usuario no tiene un rol administrativo asignado en app_metadata.role.');
     }
+  }
+
+  async enterDemo(role: 'super_admin' | 'store_admin'): Promise<void> {
+    this.demo.activateDemoRole(role);
+    await this.router.navigate([role === 'super_admin' ? '/super-admin' : '/tienda-admin']);
   }
 }
