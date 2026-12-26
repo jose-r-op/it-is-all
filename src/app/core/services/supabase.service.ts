@@ -54,14 +54,27 @@ export class SupabaseService {
 
   private clientPromise: Promise<SupabaseClient> | null = null;
   private loadSeq = 0;
+  private readonly authLockQueues = new Map<string, Promise<unknown>>();
 
   /** Carga perezosa del SDK para no inflar el bundle inicial. */
   async getClient(): Promise<SupabaseClient> {
     if (!this.clientPromise) {
       const cleanUrl = environment.supabaseUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
+      const lock = async <R>(name: string, _acquireTimeout: number, fn: () => Promise<R>): Promise<R> => {
+        const prev = this.authLockQueues.get(name) ?? Promise.resolve();
+        let release!: () => void;
+        const next = new Promise<void>((r) => (release = r));
+        this.authLockQueues.set(name, prev.then(() => next));
+        await prev;
+        try {
+          return await fn();
+        } finally {
+          release();
+        }
+      };
       this.clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
         createClient(cleanUrl, environment.supabaseAnonKey, {
-          auth: { persistSession: true, autoRefreshToken: true }
+          auth: { persistSession: true, autoRefreshToken: true, lock }
         })
       );
     }

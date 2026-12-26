@@ -270,7 +270,7 @@ function normalize(text: string): string {
         } @else {
           <div class="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4">
             @for (product of filtered(); track product.id) {
-              <app-product-card [product]="product" />
+              <app-product-card [product]="product" [returnStore]="activeStore()?.slug" />
             }
           </div>
         }
@@ -331,16 +331,17 @@ function normalize(text: string): string {
 
     @if (selectedProduct(); as detail) {
       <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm overflow-y-auto"
+        class="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm"
         (click)="closeDetailModal()"
         role="dialog"
         aria-modal="true"
         aria-labelledby="product-detail-title"
       >
-        <div
-          class="relative w-full max-w-2xl rounded-xl border border-white/15 bg-[#111114] p-6 text-white shadow-2xl"
-          (click)="$event.stopPropagation()"
-        >
+        <div class="flex min-h-full items-start justify-center p-4 sm:py-8">
+          <div
+            class="relative my-auto w-full max-w-2xl rounded-xl border border-white/15 bg-[#111114] p-6 text-white shadow-2xl"
+            (click)="$event.stopPropagation()"
+          >
           <button
             type="button"
             (click)="closeDetailModal()"
@@ -453,6 +454,7 @@ function normalize(text: string): string {
               </div>
             </div>
           </div>
+          </div>
         </div>
       </div>
     } @else if (productId() && !store.isLoading() && detailChecked() && !selectedProduct()) {
@@ -493,6 +495,7 @@ export class StorefrontComponent {
 
   readonly storeSlug = input<string | undefined>(undefined);
   readonly productId = input<string | undefined>(undefined);
+  readonly returnStore = input<string | undefined>(undefined, { alias: 'store' });
 
   readonly activeStore = this.store.activeStore;
   readonly storeName = environment.storeName;
@@ -640,7 +643,7 @@ export class StorefrontComponent {
   }
 
   closeDetailModal(): Promise<boolean> {
-    const active = this.activeStore();
-    return this.router.navigate(active ? ['/t', active.slug] : ['/']);
+    const targetSlug = this.activeStore()?.slug || this.returnStore();
+    return this.router.navigate(targetSlug ? ['/t', targetSlug] : ['/']);
   }
 }

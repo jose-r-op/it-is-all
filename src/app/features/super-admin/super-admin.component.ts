@@ -288,16 +288,17 @@ const OPERATIVE_CHECKLIST = [
       <!-- MODAL AUTODIDÁCTICO CREAR / EDITAR TIENDA -->
       @if (modalOpen()) {
         <div
-          class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm overflow-y-auto"
+          class="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-sm"
           (click)="requestCloseModal()"
           role="dialog"
           aria-modal="true"
           aria-labelledby="store-modal-title"
         >
-          <div
-            class="relative my-8 w-full max-w-2xl rounded-xl border border-white/15 bg-[#111114] p-6 text-zinc-100 shadow-2xl"
-            (click)="$event.stopPropagation()"
-          >
+          <div class="flex min-h-full items-start justify-center p-4 sm:py-8">
+            <div
+              class="relative my-auto w-full max-w-2xl rounded-xl border border-white/15 bg-[#111114] p-6 text-zinc-100 shadow-2xl"
+              (click)="$event.stopPropagation()"
+            >
             <!-- Cabecera del modal -->
             <div class="flex items-start justify-between border-b border-dark-border pb-4 mb-5">
               <div>
@@ -553,6 +554,7 @@ const OPERATIVE_CHECKLIST = [
                 </button>
               </div>
             </form>
+            </div>
           </div>
         </div>
       }

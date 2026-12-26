@@ -407,6 +407,7 @@ AS $$
 DECLARE
   v_status text;
   v_item record;
+  v_stock integer;
 BEGIN
   IF (SELECT public.auth_role()) <> 'super_admin' THEN
     RAISE EXCEPTION 'Solo super_admin puede confirmar pedidos';
@@ -420,16 +421,23 @@ BEGIN
     RAISE EXCEPTION 'El pedido ya fue procesado (%)', v_status;
   END IF;
 
+  -- Agregar cantidades por product_id en orden determinista y bloquear cada fila sin GROUP BY + FOR UPDATE
   FOR v_item IN
-    SELECT oi.product_id, SUM(oi.quantity)::integer AS total_qty, p.stock
+    SELECT oi.product_id, SUM(oi.quantity)::integer AS total_qty
     FROM public.order_items oi
-    JOIN public.mt_products p ON p.id = oi.product_id
     WHERE oi.order_id = p_order_id
-    GROUP BY oi.product_id, p.stock
+    GROUP BY oi.product_id
     ORDER BY oi.product_id ASC
-    FOR UPDATE OF p
   LOOP
-    IF v_item.stock < v_item.total_qty THEN
+    SELECT p.stock INTO v_stock
+    FROM public.mt_products p
+    WHERE p.id = v_item.product_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Producto % no encontrado', v_item.product_id;
+    END IF;
+    IF v_stock < v_item.total_qty THEN
       RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
     END IF;
 
@@ -483,14 +491,6 @@ BEGIN
 
   IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
     RAISE EXCEPTION 'El pedido no contiene productos';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM jsonb_array_elements(p_items) AS elem
-    WHERE COALESCE(elem ->> 'store_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-  ) THEN
-    RAISE EXCEPTION 'Cada ítem del pedido multi-tienda requiere un store_id válido';
   END IF;
 
   SELECT id, commission_bps, shipping_fee_cents, is_active
@@ -703,12 +703,12 @@ BEGIN
     FOR v_item IN
       SELECT oi.product_id, SUM(oi.quantity)::integer AS total_qty
       FROM public.order_items oi
-      JOIN public.mt_products p ON p.id = oi.product_id
       WHERE oi.order_id = p_order_id
       GROUP BY oi.product_id
       ORDER BY oi.product_id ASC
-      FOR UPDATE OF p
     LOOP
+      PERFORM 1 FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
+
       UPDATE public.mt_products
       SET stock = stock + v_item.total_qty
       WHERE id = v_item.product_id;
