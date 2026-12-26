@@ -1,9 +1,23 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { environment } from '../../../environments/environment';
 import { CartItem, Product, cartItemKey } from '../models/product.model';
 import { SupabaseService } from './supabase.service';
 
 export const CART_STORAGE_KEY = 'clothing_store_cart_v1';
 export const MAX_QTY_PER_ITEM = 99;
+export const BASE_STORE_GROUP_KEY = '__base__';
+
+export interface CartStoreGroup {
+  key: string;
+  storeId: string | null;
+  storeName: string;
+  storeSlug: string | null;
+  isBaseStore: boolean;
+  items: CartItem[];
+  subtotal: number;
+  shippingFee: number;
+  total: number;
+}
 
 function isValidItem(value: unknown): value is CartItem {
   if (!value || typeof value !== 'object') return false;
@@ -40,8 +54,44 @@ export class CartService {
   readonly addPulse = signal(0);
 
   readonly totalItems = computed(() => this._items().reduce((acc, i) => acc + i.quantity, 0));
+  /** Subtotal de productos en el carrito (sin envíos). */
   readonly total = computed(() => this._items().reduce((acc, i) => acc + i.product.price * i.quantity, 0));
   readonly isEmpty = computed(() => this._items().length === 0);
+
+  /** Agrupa el carrito único por tienda para identificar cada producto y calcular su envío. */
+  readonly storeGroups = computed<CartStoreGroup[]>(() => {
+    const groups = new Map<string, CartItem[]>();
+    for (const item of this._items()) {
+      const key = item.product.storeId ?? BASE_STORE_GROUP_KEY;
+      const list = groups.get(key) ?? [];
+      list.push(item);
+      groups.set(key, list);
+    }
+
+    return Array.from(groups.entries()).map(([key, groupItems]) => {
+      const sample = groupItems[0].product;
+      const isBaseStore = !sample.storeId;
+      const storeName = sample.storeName || environment.storeName;
+      const subtotal = groupItems.reduce((acc, i) => acc + i.product.price * i.quantity, 0);
+      const shippingCents = sample.storeShippingFeeCents ?? 0;
+      const shippingFee = !isBaseStore && shippingCents > 0 ? Math.round(shippingCents / 100) : 0;
+
+      return {
+        key,
+        storeId: sample.storeId ?? null,
+        storeName,
+        storeSlug: sample.storeSlug ?? null,
+        isBaseStore,
+        items: groupItems,
+        subtotal,
+        shippingFee,
+        total: subtotal + shippingFee
+      };
+    });
+  });
+
+  readonly shippingTotal = computed(() => this.storeGroups().reduce((acc, g) => acc + g.shippingFee, 0));
+  readonly grandTotal = computed(() => this.total() + this.shippingTotal());
 
   private refreshSeq = 0;
 
@@ -101,7 +151,7 @@ export class CartService {
   }
 
   /**
-   * Verifica con Supabase que las prendas sigan disponibles y actualiza precios/nombres/fotos.
+   * Verifica con Supabase que las prendas sigan disponibles y actualiza precios/nombres/tiendas/envíos.
    * Las no disponibles se retiran del carrito y se avisa al cliente.
    */
   async refreshFromServer(): Promise<void> {
@@ -122,9 +172,24 @@ export class CartService {
       for (const item of this._items()) {
         const lookup = item.product.uuid ?? String(item.product.id);
         const product = byKey.get(lookup);
-        if (product) next.push({ ...item, product: { ...item.product, ...product, imageUrl: product.uuid ? item.product.imageUrl : product.imageUrl } });
-        else if (trackedKeys.has(lookup)) removed.push(`${item.product.name} (${item.selectedSize})`);
-        else next.push(item);
+        if (product) {
+          next.push({
+            ...item,
+            product: {
+              ...item.product,
+              ...product,
+              imageUrl: product.imageUrl || item.product.imageUrl,
+              storeName: product.storeName ?? item.product.storeName,
+              storeSlug: product.storeSlug ?? item.product.storeSlug,
+              storeShippingFeeCents: product.storeShippingFeeCents ?? item.product.storeShippingFeeCents
+            }
+          });
+        } else if (trackedKeys.has(lookup)) {
+          const storeTag = item.product.storeName ? ` - ${item.product.storeName}` : '';
+          removed.push(`${item.product.name} (${item.selectedSize}${storeTag})`);
+        } else {
+          next.push(item);
+        }
       }
       this.commit(next);
       this.removedNotice.set(removed);
@@ -169,4 +234,3 @@ export class CartService {
     }
   }
 }
-

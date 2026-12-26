@@ -1,45 +1,45 @@
-# Tienda de ropa — Angular + Supabase + WhatsApp + Vercel
+# IT IS ALL — Marketplace Multi-Tienda (Angular 19 + Supabase + WhatsApp + Vercel)
 
-Tienda ligera y responsiva (Angular 19, componentes standalone + Signals, Tailwind CSS 3). Las prendas se leen de la tabla `products` de Supabase, el carrito se guarda en `localStorage` y el pedido se envía por WhatsApp con un mensaje ya armado.
+Plataforma e-commerce darkwear (Angular 19 standalone + Signals + Tailwind CSS 3) con catálogo base y tiendas multi-tenant (`/t/:storeSlug`), carrito unificado con identificación y desglose de envío por tienda, despacho por WhatsApp con trazabilidad (`ORD-YYMMDD-XXXXXX`) y paneles administrativos protegidos por RLS.
 
 ## Requisitos
-- Node.js **18.19+** (probado con 18.20.8) y npm.
+- Node.js **18.19+** (probado con `18.20.8`) y npm.
+- Proyecto Supabase (Auth + Postgres + Storage).
 
-## 1. Configuración (placeholders)
-Edita `src/environments/environment.ts`:
+## 1. Configuración (`environment` y CI)
+- Desarrollo local: [src/environments/environment.ts](src/environments/environment.ts) (`production: false`).
+- Producción / Vercel / CI: [scripts/set-env.mjs](scripts/set-env.mjs) genera `src/environments/environment.prod.ts` a partir de variables de entorno:
 
-| Clave | Para qué |
+| Variable | Uso |
 |---|---|
-| `storeName`, `storeTagline` | Nombre y frase de la marca |
-| `whatsappNumber` | Número que recibe los pedidos, con código de país y solo dígitos (ej. `573001234567`) |
-| `currencyCode`, `locale` | Moneda y formato de precios (ej. `COP` / `es-CO`, `MXN` / `es-MX`) |
-| `paymentMethods` | Opciones del selector de método de pago |
-| `supabaseUrl`, `supabaseAnonKey` | Supabase > Project Settings > API |
+| `SUPABASE_URL` | URL del proyecto Supabase (obligatoria en CI) |
+| `SUPABASE_ANON_KEY` | Publishable / anon key de Supabase (obligatoria en CI) |
+| `WHATSAPP_NUMBER` | Número destino para pedidos (solo dígitos con código de país) |
+| `FFMPEG_WORKER_URL` | URL opcional del worker FFmpeg para comprimir clips ≤ 6s |
 
-Mientras `supabaseUrl`/`supabaseAnonKey` tengan los placeholders, la tienda muestra un **catálogo demo** (banner amarillo).
+## 2. Base de datos Supabase
+1. Ejecuta [supabase/schema.sql](supabase/schema.sql) para el catálogo base (`public.products`) y el bucket `products`.
+2. Ejecuta [supabase/migrations/20261224_multitenant_logistics.sql](supabase/migrations/20261224_multitenant_logistics.sql) (idempotente) para crear las tablas multi-tienda (`stores`, `store_users`, `mt_products`, `product_media`, `orders`, `order_items`, `shipments`, `settlements`), políticas RLS/Storage y RPCs transaccionales (`create_pending_orders_batch`, `confirm_order_atomic`, `update_order_status_admin`, `generate_store_settlement`, `set_store_active_cascade`).
+3. En Supabase Auth > Users, asigna `app_metadata.role` (`super_admin` o `store_admin` + `store_id`) mediante Admin API / SQL seguro; nunca uses `user_metadata` para permisos.
 
-## 2. Supabase
-1. Abre **SQL Editor** en Supabase, pega `supabase/schema.sql` y ejecútalo (crea la tabla `products`, el RLS de solo lectura y el bucket público `products`).
-2. Sube fotos a **Storage > products** y copia su URL pública en `image_url`.
-3. Administra las prendas desde **Table Editor > products**:
-   - `sizes`: texto separado por comas (`S, M, L, XL` o `Única`).
-   - `available`: ponlo en `false` cuando la prenda se venda; desaparece de la tienda y se retira de los carritos al abrirlos.
-   - `featured`: `true` para que salga primero.
+## 3. Rutas principales
+- `/`: Marketplace global (tiendas activas + catálogo base).
+- `/t/:storeSlug`: Vitrina con acento curado propio por tienda.
+- `/p/:productId`: Detalle de producto con galería y video corto.
+- `/login`: Acceso administrativo (incluye vistas demo locales en `ng serve` vía `isDevMode()`).
+- `/tienda-admin`: Gestión de catálogo WebP/video, stock, pedidos y estado de cuenta (aislado por `store_id`).
+- `/super-admin`: Gestión de tiendas, confirmación atómica de pedidos, logística y liquidaciones.
 
-## 3. Desarrollo
+## 4. Desarrollo, pruebas y worker FFmpeg
 ```bash
 npm install
-npm start                 # http://localhost:4200
-npm test -- --watch=false # pruebas unitarias (Chrome headless; define CHROME_BIN si hace falta)
-npm run build             # salida en dist/tienda-ropa/browser
+npm start                  # http://localhost:4200
+npm test -- --watch=false  # Pruebas unitarias en ChromeHeadless
+npm run build              # Salida en dist/tienda-ropa/browser
 ```
 
-## 4. Despliegue en Vercel
-`vercel.json` ya define el build, la carpeta de salida (`dist/tienda-ropa/browser`), el rewrite de SPA y las cabeceras de caché. Importa el repositorio en Vercel o ejecuta `vercel --prod`.
-
-## Funcionamiento
-- **Carrito**: Signals + `localStorage` (`clothing_store_cart_v1`), se sincroniza entre pestañas. Al abrirlo se consulta Supabase para actualizar precios y retirar prendas no disponibles (mientras tanto se ven skeletons).
-- **Skeletons**: grilla de 8 tarjetas mientras carga el catálogo, skeleton por imagen hasta su evento `load`, filas skeleton en el carrito y en sus miniaturas.
-- **WhatsApp**: `https://wa.me/<número>?text=<mensaje codificado>` con cliente, contacto, dirección, método de pago, prendas (cantidad, talla, subtotal), total y notas. Los datos de entrega se recuerdan en el dispositivo (`clothing_store_checkout_v1`).
-- **Precios**: el total que llega por WhatsApp se calcula en el navegador. Verifícalo contra tu Table Editor antes de confirmar el pedido.
-
+Para levantar el microservicio opcional de transcodificación de clips (`POST /compress-video`):
+```bash
+cd infra
+docker compose up --build ffmpeg-worker
+```

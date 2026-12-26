@@ -186,5 +186,37 @@ describe('CartService', () => {
     expect(supabaseStub.fetchAvailableByIds).not.toHaveBeenCalled();
     expect(cart.isCartLoading()).toBeFalse();
   });
+
+  it('groups unified cart items by store and sums shipping once per store', () => {
+    const cart = create();
+    const storeA = product(101, 100000, {
+      uuid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      storeId: 'store-a',
+      storeSlug: 'nocturne',
+      storeName: 'NOCTURNE',
+      storeShippingFeeCents: 1200000
+    });
+    const storeB = product(102, 50000, {
+      uuid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+      storeId: 'store-b',
+      storeSlug: 'aura',
+      storeName: 'AURA',
+      storeShippingFeeCents: 1500000
+    });
+
+    cart.addItem(storeA, 'M', 1);
+    cart.addItem(storeA, 'L', 1);
+    cart.addItem(storeB, '100ml', 2);
+
+    const groups = cart.storeGroups();
+    expect(groups.length).toBe(2);
+    expect(groups[0].storeName).toBe('NOCTURNE');
+    expect(groups[0].shippingFee).toBe(12000);
+    expect(groups[1].storeName).toBe('AURA');
+    expect(groups[1].shippingFee).toBe(15000);
+    expect(cart.total()).toBe(300000);
+    expect(cart.shippingTotal()).toBe(27000);
+    expect(cart.grandTotal()).toBe(327000);
+  });
 });
 

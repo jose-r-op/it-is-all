@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ProductCategory } from '../../core/models/store.model';
@@ -209,6 +209,7 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
               <div>
                 <label class="block text-[11px] font-mono text-zinc-400 mb-1">Fotos (máx. 5 — compresión automática a WebP)</label>
                 <input
+                  #imagesInput
                   type="file"
                   accept="image/*"
                   multiple
@@ -223,6 +224,7 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
               <div>
                 <label class="block text-[11px] font-mono text-zinc-400 mb-1">Video corto (opcional, máx. 6s)</label>
                 <input
+                  #videoInput
                   type="file"
                   accept="video/mp4,video/webm,video/quicktime"
                   (change)="onVideoSelected($event)"
@@ -262,7 +264,7 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
                     type="number"
                     min="0"
                     [value]="prod.stock"
-                    (change)="admin.updateStock(prod, +$any($event.target).value)"
+                    (change)="onStockChange(prod.id, $event)"
                     aria-label="Stock"
                     class="w-16 rounded bg-dark-surface border border-dark-border px-2 py-1 text-xs text-center text-white"
                   />
@@ -293,7 +295,7 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
               </div>
               <div class="text-right font-mono text-xs">
                 <p class="text-white">Neto tienda: {{ (ord.net_to_store_cents / 100) | price }}</p>
-                <p class="text-zinc-400">Estado: {{ ord.status }}</p>
+                <p class="text-zinc-400">Envío cliente: {{ (ord.shipping_fee_cents / 100) | price }} · Estado: {{ ord.status }}</p>
               </div>
             </div>
           } @empty {
@@ -309,8 +311,9 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
             <p class="mt-1 text-xl font-bold text-white">{{ (summary().grossCents / 100) | price }}</p>
           </div>
           <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-            <p class="text-[11px] font-mono uppercase text-zinc-400">Comisión + Envío</p>
-            <p class="mt-1 text-xl font-bold text-zinc-300">{{ ((summary().commissionCents + summary().shippingCents) / 100) | price }}</p>
+            <p class="text-[11px] font-mono uppercase text-zinc-400">Comisión Plataforma</p>
+            <p class="mt-1 text-xl font-bold text-zinc-300">{{ (summary().commissionCents / 100) | price }}</p>
+            <p class="mt-1 text-[10px] font-mono text-zinc-500">Envío cobrado al cliente: {{ (summary().shippingCents / 100) | price }}</p>
           </div>
           <div class="rounded-lg border border-dark-border bg-dark-card p-4">
             <p class="text-[11px] font-mono uppercase text-zinc-400">Neto a Favor</p>
@@ -323,7 +326,7 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
             <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4 text-xs font-mono">
               <div>
                 <p class="text-white">Corte {{ st.period_start }} → {{ st.period_end }}</p>
-                <p class="text-zinc-400">Bruto: {{ (st.gross_cents / 100) | price }} · Comisión: {{ (st.commission_cents / 100) | price }}</p>
+                <p class="text-zinc-400">Bruto: {{ (st.gross_cents / 100) | price }} · Comisión: {{ (st.commission_cents / 100) | price }} · Envío cliente: {{ (st.shipping_cents / 100) | price }}</p>
               </div>
               <div class="text-right">
                 <p class="text-emerald-400 font-bold">Neto: {{ (st.net_paid_cents / 100) | price }}</p>
@@ -346,6 +349,9 @@ export class StoreAdminComponent implements OnInit {
   private readonly demo = inject(DevDemoService);
   private readonly supabase = inject(SupabaseService);
   private readonly router = inject(Router);
+
+  readonly imagesInput = viewChild<ElementRef<HTMLInputElement>>('imagesInput');
+  readonly videoInput = viewChild<ElementRef<HTMLInputElement>>('videoInput');
 
   readonly activeTab = signal<AdminTab>('catalog');
   readonly selectedImages = signal<File[]>([]);
@@ -382,6 +388,21 @@ export class StoreAdminComponent implements OnInit {
     void this.admin.loadDashboard();
   }
 
+  onStockChange(productId: string, event: Event): void {
+    const target = event.target as HTMLInputElement;
+    const prod = this.admin.products().find((p) => p.id === productId);
+    if (!prod) return;
+    const raw = target.value.trim();
+    const parsed = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      target.value = String(prod.stock);
+      this.formError.set('Stock inválido. Ingresa un número entero igual o mayor a 0.');
+      return;
+    }
+    this.formError.set(null);
+    void this.admin.updateStock(prod, parsed);
+  }
+
   onImagesSelected(event: Event): void {
     const files = Array.from((event.target as HTMLInputElement).files ?? []);
     if (files.length > 5) {
@@ -394,7 +415,8 @@ export class StoreAdminComponent implements OnInit {
   }
 
   async onVideoSelected(event: Event): Promise<void> {
-    const file = (event.target as HTMLInputElement).files?.[0] ?? null;
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
     if (!file) {
       this.selectedVideo.set(null);
       return;
@@ -406,12 +428,24 @@ export class StoreAdminComponent implements OnInit {
     } catch (err) {
       this.formError.set(err instanceof Error ? err.message : 'No se pudo validar el video.');
       this.selectedVideo.set(null);
+      input.value = '';
     }
   }
 
   async submitProduct(): Promise<void> {
     this.formError.set(null);
-    if (!this.name.trim()) return;
+    if (!this.name.trim()) {
+      this.formError.set('El nombre del producto es obligatorio.');
+      return;
+    }
+    if (!Number.isFinite(this.priceCop) || this.priceCop <= 0) {
+      this.formError.set('El precio debe ser mayor a 0.');
+      return;
+    }
+    if (!Number.isFinite(this.stock) || this.stock < 0) {
+      this.formError.set('El stock debe ser 0 o mayor.');
+      return;
+    }
 
     const attributes = this.buildAttributes();
     try {
@@ -430,6 +464,10 @@ export class StoreAdminComponent implements OnInit {
       this.description = '';
       this.selectedImages.set([]);
       this.selectedVideo.set(null);
+      const imgEl = this.imagesInput()?.nativeElement;
+      if (imgEl) imgEl.value = '';
+      const vidEl = this.videoInput()?.nativeElement;
+      if (vidEl) vidEl.value = '';
     } catch (err) {
       this.formError.set(err instanceof Error ? err.message : 'Error guardando producto.');
     }

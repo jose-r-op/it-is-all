@@ -37,6 +37,7 @@ export interface Product {
   storeId?: string;
   storeSlug?: string;
   storeName?: string;
+  storeShippingFeeCents?: number;
   stock?: number;
   attributes?: Record<string, unknown>;
   media?: ProductMediaItem[];

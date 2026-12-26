@@ -85,5 +85,48 @@ describe('WhatsappService', () => {
     expect(msg).toContain('🛍️ *NUEVO PEDIDO - Nocturne*');
     expect(msg).toContain(`🧾 *Código:* ${code}`);
   });
+
+  it('groups unified multi-store cart items with store name, order code and shipping breakdown', () => {
+    const multiItems: CartItem[] = [
+      {
+        key: '10__M',
+        product: {
+          ...product(10, 'Chaqueta Nocturne', 200000),
+          uuid: 'u-1',
+          storeId: 's-1',
+          storeName: 'NOCTURNE STUDIO',
+          storeShippingFeeCents: 1200000
+        },
+        selectedSize: 'M',
+        quantity: 1
+      },
+      {
+        key: '11__100ml',
+        product: {
+          ...product(11, 'Oud Noir', 150000),
+          uuid: 'u-2',
+          storeId: 's-2',
+          storeName: 'AURA PARFUM',
+          storeShippingFeeCents: 1500000
+        },
+        selectedSize: '100ml',
+        quantity: 1
+      }
+    ];
+    const msg = service.buildMessage(form, multiItems, 377000, {
+      shippingTotal: 27000,
+      storeOrders: [
+        { storeId: 's-1', storeName: 'NOCTURNE STUDIO', orderCode: 'ORD-261226-AAA111-1', shippingFee: 12000 },
+        { storeId: 's-2', storeName: 'AURA PARFUM', orderCode: 'ORD-261226-AAA111-2', shippingFee: 15000 }
+      ]
+    });
+
+    expect(msg).toContain('👕 *PRENDAS POR TIENDA:*');
+    expect(msg).toContain('🏪 *NOCTURNE STUDIO* (Código: ORD-261226-AAA111-1)');
+    expect(msg).toContain('🏪 *AURA PARFUM* (Código: ORD-261226-AAA111-2)');
+    expect(msg).toContain(`📦 *Subtotal productos:* ${formatPrice(350000)}`);
+    expect(msg).toContain(`🚚 *Envío(s):* ${formatPrice(27000)}`);
+    expect(msg).toContain(`💰 *TOTAL A PAGAR: ${formatPrice(377000)}*`);
+  });
 });
 

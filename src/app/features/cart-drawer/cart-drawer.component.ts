@@ -1,11 +1,12 @@
-import { ChangeDetectionStrategy, Component, HostListener, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, effect, inject, signal, viewChild } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { OrderCheckoutForm } from '../../core/models/product.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { CartService } from '../../core/services/cart.service';
 import { SupabaseService } from '../../core/services/supabase.service';
-import { WhatsappService } from '../../core/services/whatsapp.service';
+import { StoreOrderBreakdown, WhatsappService } from '../../core/services/whatsapp.service';
 import { CartItemSkeletonComponent, CartSummarySkeletonComponent } from '../../shared/components/skeletons/cart-item-skeleton.component';
 
 const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
@@ -13,7 +14,7 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
 @Component({
   selector: 'app-cart-drawer',
   standalone: true,
-  imports: [ReactiveFormsModule, PricePipe, CartItemSkeletonComponent, CartSummarySkeletonComponent],
+  imports: [ReactiveFormsModule, RouterLink, PricePipe, CartItemSkeletonComponent, CartSummarySkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <!-- Overlay de fondo -->
@@ -43,6 +44,7 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
           }
         </div>
         <button
+          #closeBtn
           type="button"
           (click)="cart.close()"
           class="rounded-lg p-2 text-neutral-400 hover:bg-white/5 hover:text-white transition"
@@ -97,7 +99,7 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
           </div>
         } @else if (cart.isEmpty()) {
           <div class="flex flex-col items-center gap-4 py-24 text-center">
-            <span class="text-4xl text-[#ff2a4b] select-none">✦</span>
+            <span class="text-4xl text-[#ff2a4b] select-none" aria-hidden="true">✦</span>
             <p class="font-mono text-xs uppercase tracking-widest text-neutral-400">// TU DROP CART ESTÁ VACÍO</p>
             <button
               type="button"
@@ -108,65 +110,97 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
             </button>
           </div>
         } @else {
-          <!-- Lista de Items -->
-          <ul class="divide-y divide-white/5">
-            @for (item of cart.items(); track item.key) {
-              <li class="flex gap-3 py-4">
-                <div class="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#16161a]">
-                  @if (!loadedThumbs().has(item.key)) {
-                    <div class="skeleton-dark absolute inset-0" aria-hidden="true"></div>
-                  }
-                  <img
-                    [src]="item.product.imageUrl"
-                    [alt]="item.product.name"
-                    width="64"
-                    height="64"
-                    class="h-full w-full object-cover"
-                    (load)="markThumb(item.key)"
-                    (error)="markThumb(item.key)"
-                  />
-                </div>
-                <div class="flex min-w-0 flex-1 flex-col gap-1">
-                  <div class="flex items-start justify-between gap-2">
-                    <p class="truncate text-xs font-semibold text-white tracking-wide">{{ item.product.name }}</p>
-                    <button
-                      type="button"
-                      (click)="cart.removeItem(item.key)"
-                      class="text-[10px] font-mono uppercase text-neutral-500 hover:text-[#ff2a4b] transition"
-                      [attr.aria-label]="'Eliminar ' + item.product.name"
+          <!-- Lista unificada agrupada por tienda -->
+          <div class="space-y-4 py-4">
+            @for (group of cart.storeGroups(); track group.key) {
+              <section class="rounded-xl border border-white/10 bg-[#131318] p-3">
+                <div class="mb-2 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="rounded bg-white/10 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-neutral-200 truncate">
+                      {{ group.isBaseStore ? 'CATÁLOGO OFICIAL' : 'TIENDA' }} · {{ group.storeName }}
+                    </span>
+                  </div>
+                  @if (group.storeSlug) {
+                    <a
+                      [routerLink]="['/t', group.storeSlug]"
+                      (click)="cart.close()"
+                      class="shrink-0 text-[10px] font-mono uppercase text-neutral-400 hover:text-white underline"
                     >
-                      ✕
-                    </button>
-                  </div>
-                  <p class="text-[11px] font-mono text-neutral-400">
-                    TALLA: <span class="text-white">{{ item.selectedSize }}</span> · {{ item.product.price | price }}
-                  </p>
-                  <div class="mt-1 flex items-center justify-between">
-                    <div class="inline-flex items-center rounded border border-white/15 bg-[#16161a]">
-                      <button
-                        type="button"
-                        (click)="cart.updateQuantity(item.key, -1)"
-                        class="h-7 w-7 text-sm font-mono text-neutral-300 hover:bg-white/10 hover:text-white"
-                        aria-label="Quitar una"
-                      >
-                        −
-                      </button>
-                      <span class="w-7 text-center text-xs font-mono font-bold" aria-live="polite">{{ item.quantity }}</span>
-                      <button
-                        type="button"
-                        (click)="cart.updateQuantity(item.key, 1)"
-                        class="h-7 w-7 text-sm font-mono text-neutral-300 hover:bg-white/10 hover:text-white"
-                        aria-label="Agregar una"
-                      >
-                        +
-                      </button>
-                    </div>
-                    <p class="text-xs font-mono font-bold text-white">{{ cart.subtotal(item) | price }}</p>
-                  </div>
+                      Ver tienda
+                    </a>
+                  }
                 </div>
-              </li>
+
+                <ul class="divide-y divide-white/5">
+                  @for (item of group.items; track item.key) {
+                    <li class="flex gap-3 py-3 first:pt-1 last:pb-1">
+                      <div class="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#16161a]">
+                        @if (!loadedThumbs().has(item.key)) {
+                          <div class="skeleton-dark absolute inset-0" aria-hidden="true"></div>
+                        }
+                        <img
+                          [src]="item.product.imageUrl"
+                          [alt]="item.product.name"
+                          width="64"
+                          height="64"
+                          class="h-full w-full object-cover"
+                          (load)="markThumb(item.key)"
+                          (error)="markThumb(item.key)"
+                        />
+                      </div>
+                      <div class="flex min-w-0 flex-1 flex-col gap-1">
+                        <div class="flex items-start justify-between gap-2">
+                          <p class="truncate text-xs font-semibold text-white tracking-wide">{{ item.product.name }}</p>
+                          <button
+                            type="button"
+                            (click)="cart.removeItem(item.key)"
+                            class="text-[10px] font-mono uppercase text-neutral-500 hover:text-[#ff2a4b] transition"
+                            [attr.aria-label]="'Eliminar ' + item.product.name"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <p class="text-[11px] font-mono text-neutral-400">
+                          TALLA: <span class="text-white">{{ item.selectedSize }}</span> · {{ item.product.price | price }}
+                        </p>
+                        <div class="mt-1 flex items-center justify-between">
+                          <div class="inline-flex items-center rounded border border-white/15 bg-[#16161a]">
+                            <button
+                              type="button"
+                              (click)="cart.updateQuantity(item.key, -1)"
+                              class="h-7 w-7 text-sm font-mono text-neutral-300 hover:bg-white/10 hover:text-white"
+                              aria-label="Quitar una"
+                            >
+                              −
+                            </button>
+                            <span class="w-7 text-center text-xs font-mono font-bold" aria-live="polite">{{ item.quantity }}</span>
+                            <button
+                              type="button"
+                              (click)="cart.updateQuantity(item.key, 1)"
+                              class="h-7 w-7 text-sm font-mono text-neutral-300 hover:bg-white/10 hover:text-white"
+                              aria-label="Agregar una"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <p class="text-xs font-mono font-bold text-white">{{ cart.subtotal(item) | price }}</p>
+                        </div>
+                      </div>
+                    </li>
+                  }
+                </ul>
+
+                <div class="mt-2 flex items-center justify-between border-t border-white/10 pt-2 text-[11px] font-mono text-neutral-400">
+                  <span>Subtotal {{ group.storeName }}: <strong class="text-white">{{ group.subtotal | price }}</strong></span>
+                  @if (group.shippingFee > 0) {
+                    <span>Envío: <strong class="text-neutral-200">{{ group.shippingFee | price }}</strong></span>
+                  } @else {
+                    <span>Envío: a convenir</span>
+                  }
+                </div>
+              </section>
             }
-          </ul>
+          </div>
 
           <!-- Formulario de Checkout integrado -->
           <form [formGroup]="form" (ngSubmit)="submit()" class="flex flex-col gap-3.5 border-t border-white/10 py-6" novalidate>
@@ -268,9 +302,19 @@ const CHECKOUT_DRAFT_KEY = 'clothing_store_checkout_v1';
           @if (cart.isCartLoading()) {
             <app-cart-summary-skeleton />
           } @else {
+            @if (cart.shippingTotal() > 0) {
+              <div class="mb-1 flex items-baseline justify-between font-mono text-[11px] text-neutral-400">
+                <span>SUBTOTAL PRODUCTOS</span>
+                <span>{{ cart.total() | price }}</span>
+              </div>
+              <div class="mb-2 flex items-baseline justify-between font-mono text-[11px] text-neutral-400">
+                <span>ENVÍO(S) LOGÍSTICA</span>
+                <span>{{ cart.shippingTotal() | price }}</span>
+              </div>
+            }
             <div class="mb-4 flex items-baseline justify-between font-mono">
               <span class="text-xs uppercase tracking-widest text-neutral-400">TOTAL DROP</span>
-              <span class="text-xl font-bold tracking-tight text-white">{{ cart.total() | price }}</span>
+              <span class="text-xl font-bold tracking-tight text-white">{{ cart.grandTotal() | price }}</span>
             </div>
           }
           <button
@@ -295,10 +339,17 @@ export class CartDrawerComponent {
   private readonly whatsapp = inject(WhatsappService);
   private readonly fb = inject(FormBuilder);
 
+  readonly closeBtn = viewChild<ElementRef<HTMLButtonElement>>('closeBtn');
+
   readonly paymentMethods = environment.paymentMethods;
   readonly submitted = signal(false);
   readonly orderSent = signal(false);
+  readonly submitting = signal(false);
+  readonly submitError = signal<string | null>(null);
   readonly loadedThumbs = signal<ReadonlySet<string>>(new Set());
+
+  private lastFocused: HTMLElement | null = null;
+  private wasOpen = false;
 
   readonly form = this.fb.nonNullable.group({
     customerName: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(80)]],
@@ -314,7 +365,19 @@ export class CartDrawerComponent {
     this.form.valueChanges.subscribe(() => this.saveDraft());
 
     effect(() => {
-      if (typeof document !== 'undefined') document.body.style.overflow = this.cart.isOpen() ? 'hidden' : '';
+      const open = this.cart.isOpen();
+      if (typeof document === 'undefined') return;
+      document.body.style.overflow = open ? 'hidden' : '';
+
+      if (open && !this.wasOpen) {
+        this.lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        queueMicrotask(() => this.closeBtn()?.nativeElement.focus());
+      } else if (!open && this.wasOpen) {
+        const target = this.lastFocused;
+        this.lastFocused = null;
+        if (target?.isConnected) queueMicrotask(() => target.focus());
+      }
+      this.wasOpen = open;
     });
   }
 
@@ -337,9 +400,6 @@ export class CartDrawerComponent {
     return c.invalid && (c.touched || this.submitted());
   }
 
-  readonly submitting = signal(false);
-  readonly submitError = signal<string | null>(null);
-
   submit(): void {
     this.submitted.set(true);
     this.submitError.set(null);
@@ -349,10 +409,11 @@ export class CartDrawerComponent {
     const order: OrderCheckoutForm = this.form.getRawValue();
     const orderCode = this.whatsapp.generateOrderCode?.() ?? 'ORD-000000-000000';
     const items = this.cart.items();
+    const groups = this.cart.storeGroups();
     const hasMultiStoreItems = items.some((i) => !!i.product.uuid && !!i.product.storeId);
 
     if (!hasMultiStoreItems) {
-      this.whatsapp.openOrder(order, items, this.cart.total(), {
+      this.whatsapp.openOrder(order, items, this.cart.grandTotal(), {
         orderCode,
         storeName: this.supabase.activeStore?.()?.name
       });
@@ -361,12 +422,28 @@ export class CartDrawerComponent {
     }
 
     this.submitting.set(true);
-    void this.supabase
-      .createPendingOrders?.(order, items, orderCode)
-      .then(() => {
-        this.whatsapp.openOrder(order, items, this.cart.total(), {
-          orderCode,
-          storeName: this.supabase.activeStore?.()?.name
+    void Promise.resolve(this.supabase.createPendingOrders?.(order, items, orderCode) ?? [])
+      .then((createdOrders) => {
+        const createdByStore = new Map((createdOrders ?? []).map((o) => [o.storeId, o]));
+        const storeOrders: StoreOrderBreakdown[] = groups.map((g) => {
+          const created = g.storeId ? createdByStore.get(g.storeId) : undefined;
+          return {
+            storeId: g.storeId,
+            storeName: created?.storeName || g.storeName,
+            orderCode: created?.orderCode ?? (g.isBaseStore ? orderCode : undefined),
+            shippingFee: created?.shippingFeeCop ?? g.shippingFee
+          };
+        });
+
+        const shippingTotal = storeOrders.reduce((acc, s) => acc + (s.shippingFee ?? 0), 0);
+        const finalTotal = this.cart.total() + shippingTotal;
+        const singleStoreOrder = storeOrders.length === 1 ? storeOrders[0] : undefined;
+
+        this.whatsapp.openOrder(order, items, finalTotal, {
+          orderCode: singleStoreOrder?.orderCode ?? orderCode,
+          storeName: singleStoreOrder?.storeName ?? this.supabase.activeStore?.()?.name,
+          shippingTotal,
+          storeOrders
         });
         this.orderSent.set(true);
       })

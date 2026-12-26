@@ -161,7 +161,7 @@ export const DEMO_PRODUCTS: Product[] = [
     category: 'HOODIES & SWEATERS',
     price: 180000,
     badge: 'AGOTADO',
-    tagline: 'WhatsApp Image 2026-11-04 at 15.49.26 (Vendido)',
+    tagline: 'Edición archivada / Vendido',
     symbol: '✝',
     description: 'Buso de algodón con detalles oscuros. Prenda vendida - desactivada.',
     sizes: ['M', 'L'],

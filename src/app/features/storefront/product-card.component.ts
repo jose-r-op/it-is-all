@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Product } from '../../core/models/product.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
@@ -51,7 +51,7 @@ import { CartService } from '../../core/services/cart.service';
         </div>
 
         @if (p.symbol) {
-          <span class="absolute right-3 top-3 text-sm font-bold text-white/70 select-none">
+          <span class="absolute right-3 top-3 text-sm font-bold text-white/70 select-none" aria-hidden="true">
             {{ p.symbol }}
           </span>
         }
@@ -59,9 +59,16 @@ import { CartService } from '../../core/services/cart.service';
 
       <!-- Contenido / Info -->
       <div class="flex flex-1 flex-col gap-2 p-4">
-        <p class="text-[10px] font-mono tracking-widest text-[#ff2a4b] uppercase">
-          // {{ p.category }}
-        </p>
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-[10px] font-mono tracking-widest text-[#ff2a4b] uppercase truncate">
+            // {{ p.category }}
+          </p>
+          @if (p.storeName) {
+            <span class="shrink-0 rounded bg-white/5 border border-white/10 px-1.5 py-0.5 text-[9px] font-mono uppercase text-neutral-300">
+              {{ p.storeName }}
+            </span>
+          }
+        </div>
         <h3 class="line-clamp-2 text-sm font-semibold text-white tracking-wide leading-snug">
           {{ p.name }}
         </h3>
@@ -129,21 +136,20 @@ export class ProductCardComponent {
 
   readonly product = input.required<Product>();
 
-  private readonly chosenSize = signal<string | null>(null);
-  readonly selectedSize = computed(() => {
-    const sizes = this.product().sizes;
-    return this.chosenSize() ?? (sizes.length === 1 ? sizes[0] : null);
+  readonly selectedSize = linkedSignal<Product, string | null>({
+    source: this.product,
+    computation: (p) => (p.sizes.length === 1 ? p.sizes[0] : null)
   });
   readonly needsSize = computed(() => this.selectedSize() === null);
 
-  readonly imageLoaded = signal(false);
-  readonly imageFailed = signal(false);
+  readonly imageLoaded = linkedSignal({ source: this.product, computation: () => false });
+  readonly imageFailed = linkedSignal({ source: this.product, computation: () => false });
   readonly justAdded = signal(false);
-  readonly showSizeHint = signal(false);
+  readonly showSizeHint = linkedSignal({ source: this.product, computation: () => false });
   private addedTimer: ReturnType<typeof setTimeout> | undefined;
 
   selectSize(size: string): void {
-    this.chosenSize.set(size);
+    this.selectedSize.set(size);
     this.showSizeHint.set(false);
   }
 

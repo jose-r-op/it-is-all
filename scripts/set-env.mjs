@@ -5,6 +5,7 @@ const isCI = Boolean(process.env.VERCEL || process.env.CF_PAGES || process.env.C
 const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.SUPABASE_ANON_KEY || '').trim();
 const whatsappNumber = (process.env.WHATSAPP_NUMBER || '573003637722').trim();
+const ffmpegWorkerUrl = (process.env.FFMPEG_WORKER_URL || '').trim();
 
 if (isCI && (!supabaseUrl || !supabaseAnonKey)) {
   console.error(
@@ -22,7 +23,7 @@ export const environment = {
   production: true,
   storeName: 'IT IS ALL',
   storeTagline: 'Streetwear sombrío, confección pesada y estética sin etiquetas.',
-  whatsappNumber: '${whatsappNumber}',
+  whatsappNumber: ${JSON.stringify(whatsappNumber)},
   currencyCode: 'COP',
   locale: 'es-CO',
   paymentMethods: [
@@ -30,8 +31,9 @@ export const environment = {
     'Efectivo Contraentrega (Pago al recibir)',
     'Tarjeta Débito/Crédito (Link Wompi / MercadoPago)'
   ],
-  supabaseUrl: '${effectiveUrl}',
-  supabaseAnonKey: '${effectiveKey}'
+  supabaseUrl: ${JSON.stringify(effectiveUrl)},
+  supabaseAnonKey: ${JSON.stringify(effectiveKey)},
+  ffmpegWorkerUrl: ${JSON.stringify(ffmpegWorkerUrl)}
 };
 `;
 

@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
   OrderStatus,
   SettlementCycle,
   StoreAccentPreset,
+  StoreProfile,
   StoreStyleTag
 } from '../../core/models/store.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
@@ -13,6 +14,30 @@ import { SuperAdminService } from '../../core/services/super-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
 
 type SuperTab = 'stores' | 'orders' | 'settlements';
+
+interface AccentOption {
+  value: StoreAccentPreset;
+  label: string;
+  hex: string;
+  hint: string;
+}
+
+const ACCENT_OPTIONS: AccentOption[] = [
+  { value: 'chrome', label: 'Plata / Cromo', hex: '#d4d4d8', hint: 'Sobrio, urbano y neutro' },
+  { value: 'bone', label: 'Blanco Hueso', hex: '#f5f5f0', hint: 'Minimalista editorial' },
+  { value: 'champagne', label: 'Dorado Champán', hex: '#d4af37', hint: 'Ideal perfumería y lujo' },
+  { value: 'steel_blue', label: 'Azul Acero', hex: '#60a5fa', hint: 'Relojería, tech y formal' },
+  { value: 'dark_crimson', label: 'Carmesí Oscuro', hex: '#e11d48', hint: 'Alto impacto darkwear' }
+];
+
+const COMMISSION_PRESETS = [8, 10, 12, 15];
+
+const OPERATIVE_CHECKLIST = [
+  'Pedidos centralizados en WhatsApp logístico (código ORD)',
+  'Descuento atómico de inventario al confirmar venta',
+  'Catálogo optimizado (fotos WebP + video corto ≤ 6s)',
+  'Cliente paga envío encima del subtotal; tienda recibe subtotal − comisión'
+];
 
 @Component({
   selector: 'app-super-admin',
@@ -38,31 +63,43 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
         </div>
       </header>
 
-      <nav class="flex flex-wrap gap-2 mb-6 border-b border-dark-border pb-3">
-        <button
-          type="button"
-          (click)="activeTab.set('stores')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'stores' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
-        >
-          Tiendas ({{ superAdmin.stores().length }})
-        </button>
-        <button
-          type="button"
-          (click)="activeTab.set('orders')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'orders' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
-        >
-          Ventas &amp; Logística ({{ superAdmin.orders().length }})
-        </button>
-        <button
-          type="button"
-          (click)="activeTab.set('settlements')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'settlements' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
-        >
-          Liquidaciones ({{ superAdmin.settlements().length }})
-        </button>
+      <nav class="flex flex-wrap items-center justify-between gap-3 mb-6 border-b border-dark-border pb-3">
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            (click)="activeTab.set('stores')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'stores' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Tiendas ({{ superAdmin.stores().length }})
+          </button>
+          <button
+            type="button"
+            (click)="activeTab.set('orders')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'orders' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Ventas &amp; Logística ({{ superAdmin.orders().length }})
+          </button>
+          <button
+            type="button"
+            (click)="activeTab.set('settlements')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'settlements' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Liquidaciones ({{ superAdmin.settlements().length }})
+          </button>
+        </div>
+
+        @if (activeTab() === 'stores') {
+          <button
+            type="button"
+            (click)="openCreateModal()"
+            class="px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded bg-white text-black hover:bg-zinc-200 transition"
+          >
+            + Crear Tienda
+          </button>
+        }
       </nav>
 
       @if (superAdmin.error()) {
@@ -72,103 +109,71 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
       }
 
       @if (activeTab() === 'stores') {
-        <div class="grid gap-6 lg:grid-cols-12">
-          <!-- Nueva Tienda -->
-          <form (ngSubmit)="submitStore()" class="lg:col-span-5 space-y-4 rounded-lg border border-dark-border bg-dark-card p-5">
-            <h2 class="text-sm font-mono uppercase tracking-wider text-white">Crear Tienda Multi-Tenant</h2>
-
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Nombre</label>
-                <input name="name" required [(ngModel)]="storeName" placeholder="Ej. Nocturne Studio" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Slug (/t/slug)</label>
-                <input name="slug" required [(ngModel)]="storeSlug" placeholder="nocturne-studio" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white" />
-              </div>
-            </div>
-
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Rubro / Estilo</label>
-                <select name="styleTag" [(ngModel)]="styleTag" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white">
-                  <option value="URBANO">URBANO</option>
-                  <option value="FORMAL / TRABAJO">FORMAL / TRABAJO</option>
-                  <option value="PERFUMERÍA">PERFUMERÍA</option>
-                  <option value="RELOJERÍA">RELOJERÍA</option>
-                  <option value="ACCESORIOS">ACCESORIOS</option>
-                  <option value="DARK / GÓTICO">DARK / GÓTICO</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Acento Curado (5 presets)</label>
-                <select name="accentPreset" [(ngModel)]="accentPreset" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white">
-                  <option value="chrome">Plata / Cromo</option>
-                  <option value="bone">Blanco Hueso</option>
-                  <option value="champagne">Dorado Champán</option>
-                  <option value="steel_blue">Azul Acero</option>
-                  <option value="dark_crimson">Carmesí Oscuro</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Comisión (%)</label>
-                <input name="commissionPct" type="number" min="0" max="50" step="0.5" [(ngModel)]="commissionPct" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Envío (COP)</label>
-                <input name="shippingFeeCop" type="number" min="0" [(ngModel)]="shippingFeeCop" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Corte</label>
-                <select name="settlementCycle" [(ngModel)]="settlementCycle" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white">
-                  <option value="direct">Directo</option>
-                  <option value="weekly">Semanal</option>
-                  <option value="biweekly">Quincenal</option>
-                </select>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              [disabled]="superAdmin.busy()"
-              class="w-full rounded bg-white py-2.5 text-xs font-bold uppercase tracking-widest text-black hover:bg-zinc-200 disabled:opacity-50 transition"
-            >
-              {{ superAdmin.busy() ? 'Guardando...' : 'Crear Tienda' }}
-            </button>
-          </form>
-
-          <!-- Lista de Tiendas -->
-          <div class="lg:col-span-7 space-y-3">
-            @for (st of superAdmin.stores(); track st.id) {
-              <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="font-semibold text-sm text-white">{{ st.name }}</span>
-                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-dark-surface text-zinc-300">{{ st.styleTag }}</span>
-                  </div>
-                  <p class="text-xs font-mono text-zinc-400 mt-1">
-                    <a [routerLink]="['/t', st.slug]" class="underline hover:text-white">/t/{{ st.slug }}</a>
-                    · Comisión {{ (st.commissionBps / 100) }}% · Envío {{ (st.shippingFeeCents / 100) | price }} · {{ st.settlementCycle }}
-                  </p>
+        <div class="space-y-3">
+          @for (st of superAdmin.stores(); track st.id) {
+            <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
+              <div class="space-y-1 max-w-2xl">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span
+                    class="h-2.5 w-2.5 rounded-full inline-block"
+                    [style.backgroundColor]="accentHex(st.accentPreset)"
+                    [attr.title]="'Acento: ' + accentLabel(st.accentPreset)"
+                  ></span>
+                  <span class="font-semibold text-sm text-white">{{ st.name }}</span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-dark-surface text-zinc-300">{{ st.styleTag }}</span>
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded border"
+                    [class]="st.isActive ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-zinc-700 text-zinc-400 bg-dark-surface'"
+                  >
+                    {{ st.isActive ? 'Activa' : 'Inactiva (prendas ocultas)' }}
+                  </span>
                 </div>
+                @if (st.description) {
+                  <p class="text-xs text-zinc-400">{{ st.description }}</p>
+                }
+                <p class="text-xs font-mono text-zinc-400">
+                  Comisión {{ st.commissionBps / 100 }}% · Envío {{ (st.shippingFeeCents / 100) | price }} · Corte {{ cycleLabel(st.settlementCycle) }}
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                @if (st.isActive) {
+                  <a
+                    [routerLink]="['/t', st.slug]"
+                    class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-white/20 bg-dark-surface text-white hover:border-white/50 transition"
+                  >
+                    Ver tienda
+                  </a>
+                }
+                <button
+                  type="button"
+                  (click)="openEditModal(st)"
+                  class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-dark-border bg-dark-surface text-zinc-200 hover:border-white/40 hover:text-white transition"
+                >
+                  Editar
+                </button>
                 <button
                   type="button"
                   (click)="superAdmin.toggleStoreActive(st)"
-                  class="px-3 py-1 text-[11px] font-mono uppercase rounded border transition"
-                  [class]="st.isActive ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-zinc-700 text-zinc-500 bg-dark-surface'"
+                  class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+                  [class]="st.isActive ? 'border-crimson/40 text-crimson bg-crimson/10 hover:bg-crimson/20' : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20'"
                 >
-                  {{ st.isActive ? 'Activa' : 'Suspendida' }}
+                  {{ st.isActive ? 'Inactivar' : 'Reactivar' }}
                 </button>
               </div>
-            } @empty {
-              <div class="rounded-lg border border-dashed border-dark-border p-10 text-center text-xs font-mono text-zinc-500">
-                No hay tiendas creadas todavía.
-              </div>
-            }
-          </div>
+            </div>
+          } @empty {
+            <div class="rounded-lg border border-dashed border-dark-border p-12 text-center space-y-3">
+              <p class="text-xs font-mono text-zinc-400">Aún no hay tiendas registradas en la plataforma.</p>
+              <button
+                type="button"
+                (click)="openCreateModal()"
+                class="px-4 py-2 text-xs font-mono font-bold uppercase rounded bg-white text-black hover:bg-zinc-200 transition"
+              >
+                + Crear tu primera tienda
+              </button>
+            </div>
+          }
         </div>
       } @else if (activeTab() === 'orders') {
         <div class="space-y-3">
@@ -182,7 +187,7 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
                   {{ ord.customer_name }} ({{ ord.customer_phone }}) — {{ ord.shipping_address }}, {{ ord.city }}
                 </p>
                 <p class="text-[11px] font-mono text-zinc-400">
-                  Subtotal: {{ (ord.subtotal_cents / 100) | price }} · Comisión: {{ (ord.commission_cents / 100) | price }} · Neto: {{ (ord.net_to_store_cents / 100) | price }}
+                  Subtotal: {{ (ord.subtotal_cents / 100) | price }} · Envío cliente: {{ (ord.shipping_fee_cents / 100) | price }} · Comisión: {{ (ord.commission_cents / 100) | price }} · Neto tienda: {{ (ord.net_to_store_cents / 100) | price }}
                 </p>
               </div>
 
@@ -226,7 +231,7 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
               <label class="block text-[11px] font-mono text-zinc-400 mb-1">Tienda</label>
               <select name="settlementStoreId" required [(ngModel)]="settlementStoreId" class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white">
                 @for (st of superAdmin.stores(); track st.id) {
-                  <option [value]="st.id">{{ st.name }} ({{ st.settlementCycle }})</option>
+                  <option [value]="st.id">{{ st.name }} ({{ cycleLabel(st.settlementCycle) }})</option>
                 }
               </select>
             </div>
@@ -242,7 +247,7 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
             </div>
             <button
               type="submit"
-              [disabled]="superAdmin.busy()"
+              [disabled]="superAdmin.busy() || !settlementStoreId"
               class="w-full rounded bg-white py-2.5 text-xs font-bold uppercase tracking-widest text-black hover:bg-zinc-200 disabled:opacity-50 transition"
             >
               Calcular &amp; Crear Lote
@@ -255,7 +260,7 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
                 <div>
                   <p class="text-white font-bold">{{ storeNameMap()[st.store_id] || 'Tienda' }} · {{ st.period_start }} → {{ st.period_end }}</p>
                   <p class="text-zinc-400">
-                    Venta: {{ (st.gross_cents / 100) | price }} − Comisión: {{ (st.commission_cents / 100) | price }} − Envío: {{ (st.shipping_cents / 100) | price }}
+                    Venta: {{ (st.gross_cents / 100) | price }} − Comisión: {{ (st.commission_cents / 100) | price }} (Envío cliente: {{ (st.shipping_cents / 100) | price }})
                   </p>
                   <p class="text-emerald-400 font-bold mt-1">Neto a transferir: {{ (st.net_paid_cents / 100) | price }}</p>
                 </div>
@@ -279,6 +284,278 @@ type SuperTab = 'stores' | 'orders' | 'settlements';
           </div>
         </div>
       }
+
+      <!-- MODAL AUTODIDÁCTICO CREAR / EDITAR TIENDA -->
+      @if (modalOpen()) {
+        <div
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm overflow-y-auto"
+          (click)="requestCloseModal()"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="store-modal-title"
+        >
+          <div
+            class="relative my-8 w-full max-w-2xl rounded-xl border border-white/15 bg-[#111114] p-6 text-zinc-100 shadow-2xl"
+            (click)="$event.stopPropagation()"
+          >
+            <!-- Cabecera del modal -->
+            <div class="flex items-start justify-between border-b border-dark-border pb-4 mb-5">
+              <div>
+                <p class="text-[10px] font-mono uppercase tracking-widest text-zinc-400">
+                  {{ editingStoreId() ? 'Editar configuración de tienda' : 'Asistente guiado de nueva tienda' }}
+                </p>
+                <h2 id="store-modal-title" class="text-lg font-display font-bold text-white mt-0.5">
+                  {{ editingStoreId() ? 'Editar Tienda' : 'Crear Nueva Tienda' }}
+                </h2>
+              </div>
+              <button
+                type="button"
+                (click)="requestCloseModal()"
+                aria-label="Cerrar ventana"
+                class="rounded-lg px-2.5 py-1 text-xs font-mono text-zinc-400 hover:bg-white/10 hover:text-white transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <!-- Alerta de confirmación al intentar cerrar -->
+            @if (confirmCloseOpen()) {
+              <div class="mb-5 rounded-lg border border-amber-400/40 bg-amber-500/10 p-4 space-y-3" role="alert">
+                <p class="text-xs font-mono font-bold text-amber-300 uppercase">
+                  ¿Seguro que deseas cerrar sin guardar?
+                </p>
+                <p class="text-xs text-zinc-300">
+                  Tienes datos en edición. Si cierras ahora se perderán los cambios que no hayas guardado.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    (click)="confirmCloseOpen.set(false)"
+                    class="px-3 py-1.5 rounded bg-white text-black text-xs font-mono font-bold uppercase hover:bg-zinc-200 transition"
+                  >
+                    Seguir editando
+                  </button>
+                  <button
+                    type="button"
+                    (click)="forceCloseModal()"
+                    class="px-3 py-1.5 rounded border border-crimson/50 bg-crimson/15 text-crimson text-xs font-mono uppercase hover:bg-crimson/25 transition"
+                  >
+                    Cerrar sin guardar
+                  </button>
+                </div>
+              </div>
+            }
+
+            <form (ngSubmit)="submitStore()" class="space-y-5">
+              <!-- Paso 1: Identidad -->
+              <div class="space-y-3 rounded-lg border border-dark-border bg-dark-card p-4">
+                <p class="text-[11px] font-mono uppercase tracking-wider text-white">1. Identidad de la tienda</p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">Nombre comercial *</label>
+                    <input
+                      name="storeName"
+                      required
+                      [(ngModel)]="storeName"
+                      (ngModelChange)="markDirty()"
+                      placeholder="Ej. Nocturne Studio"
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    />
+                    <p class="mt-1 text-[10px] text-zinc-500">El enlace interno de la tienda se genera automáticamente.</p>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">Categoría / Estilo principal</label>
+                    <select
+                      name="styleTag"
+                      [(ngModel)]="styleTag"
+                      (ngModelChange)="markDirty()"
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    >
+                      <option value="URBANO">URBANO</option>
+                      <option value="FORMAL / TRABAJO">FORMAL / TRABAJO</option>
+                      <option value="PERFUMERÍA">PERFUMERÍA</option>
+                      <option value="RELOJERÍA">RELOJERÍA</option>
+                      <option value="ACCESORIOS">ACCESORIOS</option>
+                      <option value="DARK / GÓTICO">DARK / GÓTICO</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-[11px] font-mono text-zinc-300 mb-1">Contexto de la tienda (Opcional)</label>
+                  <textarea
+                    name="storeDescription"
+                    rows="2"
+                    [(ngModel)]="storeDescription"
+                    (ngModelChange)="markDirty()"
+                    placeholder="Ej. Especialistas en perfumería nicho árabe y extractos de larga duración con envío a todo el país..."
+                    class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                  ></textarea>
+                  <p class="mt-1 text-[10px] text-zinc-500">Aparece en el encabezado de la tienda para presentar la marca al cliente.</p>
+                </div>
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">URL Logo (Opcional)</label>
+                    <input
+                      name="logoUrl"
+                      type="url"
+                      [(ngModel)]="logoUrl"
+                      (ngModelChange)="markDirty()"
+                      placeholder="https://..."
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">URL Banner (Opcional)</label>
+                    <input
+                      name="bannerUrl"
+                      type="url"
+                      [(ngModel)]="bannerUrl"
+                      (ngModelChange)="markDirty()"
+                      placeholder="https://..."
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Paso 2: Color de resalte curado -->
+              <div class="space-y-3 rounded-lg border border-dark-border bg-dark-card p-4">
+                <div>
+                  <p class="text-[11px] font-mono uppercase tracking-wider text-white">2. Color de destaque (Acento Curado)</p>
+                  <p class="text-[11px] text-zinc-400 mt-0.5">
+                    El fondo oscuro de la plataforma siempre se mantiene igual; este único color solo pinta el botón principal y la etiqueta de estilo dentro de esta tienda.
+                  </p>
+                </div>
+                <div class="grid gap-2 sm:grid-cols-5">
+                  @for (opt of accentOptions; track opt.value) {
+                    <button
+                      type="button"
+                      (click)="selectAccent(opt.value)"
+                      class="flex flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition"
+                      [class]="accentPreset === opt.value ? 'border-white bg-white/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                    >
+                      <span class="h-4 w-4 rounded-full border border-white/20" [style.backgroundColor]="opt.hex"></span>
+                      <span class="text-[11px] font-semibold text-white leading-tight">{{ opt.label }}</span>
+                      <span class="text-[10px] text-zinc-400 leading-tight">{{ opt.hint }}</span>
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <!-- Paso 3: Comisión, Envío y Reglas Operativas -->
+              <div class="space-y-3 rounded-lg border border-dark-border bg-dark-card p-4">
+                <p class="text-[11px] font-mono uppercase tracking-wider text-white">3. Comisión, logística y reglas operativas</p>
+
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">Comisión (%)</label>
+                    <div class="flex flex-wrap gap-1 mb-1.5">
+                      @for (pct of commissionPresets; track pct) {
+                        <button
+                          type="button"
+                          (click)="setCommissionPreset(pct)"
+                          class="px-2 py-0.5 text-[10px] font-mono rounded border transition"
+                          [class]="commissionPct === pct ? 'bg-white text-black border-white font-bold' : 'bg-dark-surface text-zinc-300 border-dark-border hover:border-white/40'"
+                        >
+                          {{ pct }}%
+                        </button>
+                      }
+                    </div>
+                    <input
+                      name="commissionPct"
+                      type="number"
+                      min="0"
+                      max="50"
+                      step="0.5"
+                      [(ngModel)]="commissionPct"
+                      (ngModelChange)="markDirty()"
+                      class="w-full rounded bg-dark-surface border border-dark-border px-2.5 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">Tarifa de envío (COP)</label>
+                    <input
+                      name="shippingFeeCop"
+                      type="number"
+                      min="0"
+                      [(ngModel)]="shippingFeeCop"
+                      (ngModelChange)="markDirty()"
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-mono text-zinc-300 mb-1">Frecuencia de liquidación</label>
+                    <select
+                      name="settlementCycle"
+                      [(ngModel)]="settlementCycle"
+                      (ngModelChange)="markDirty()"
+                      class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                    >
+                      <option value="direct">Directo por venta</option>
+                      <option value="weekly">Corte semanal</option>
+                      <option value="biweekly">Corte quincenal</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Resumen operativo -->
+                <details class="rounded-lg border border-dark-border bg-dark-surface p-3">
+                  <summary class="cursor-pointer text-xs font-mono text-zinc-300 select-none">
+                    Flujo operativo incluido por defecto ({{ operativeChecklist.length }} reglas)
+                  </summary>
+                  <ul class="mt-2.5 space-y-1.5 text-xs text-zinc-400 list-disc pl-4">
+                    @for (rule of operativeChecklist; track rule) {
+                      <li>{{ rule }}</li>
+                    }
+                  </ul>
+                </details>
+              </div>
+
+              <!-- Paso 4: Estado Activa / Inactiva -->
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dark-border bg-dark-card p-4">
+                <div>
+                  <p class="text-xs font-mono uppercase text-white">Estado de la tienda</p>
+                  <p class="text-[11px] text-zinc-400">
+                    Si la marcas como <strong>Inactiva</strong>, todas sus prendas se desactivan automáticamente del catálogo público.
+                  </p>
+                </div>
+                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-mono">
+                  <input
+                    name="storeIsActive"
+                    type="checkbox"
+                    [(ngModel)]="storeIsActive"
+                    (ngModelChange)="markDirty()"
+                    class="h-4 w-4 accent-emerald-400"
+                  />
+                  <span [class]="storeIsActive ? 'text-emerald-400 font-bold' : 'text-crimson font-bold'">
+                    {{ storeIsActive ? 'ACTIVA' : 'INACTIVA' }}
+                  </span>
+                </label>
+              </div>
+
+              <!-- Acciones -->
+              <div class="flex flex-wrap justify-end gap-3 pt-2 border-t border-dark-border">
+                <button
+                  type="button"
+                  (click)="requestCloseModal()"
+                  class="px-4 py-2 rounded border border-dark-border bg-dark-card text-xs font-mono uppercase text-zinc-300 hover:text-white transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  [disabled]="superAdmin.busy() || !storeName.trim()"
+                  class="px-5 py-2 rounded bg-white text-black text-xs font-bold uppercase tracking-widest hover:bg-zinc-200 disabled:opacity-50 transition"
+                >
+                  {{ superAdmin.busy() ? 'Guardando...' : editingStoreId() ? 'Guardar Cambios' : 'Crear Tienda' }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      }
     </section>
   `
 })
@@ -288,15 +565,26 @@ export class SuperAdminComponent implements OnInit {
   private readonly supabase = inject(SupabaseService);
   private readonly router = inject(Router);
 
+  readonly accentOptions = ACCENT_OPTIONS;
+  readonly commissionPresets = COMMISSION_PRESETS;
+  readonly operativeChecklist = OPERATIVE_CHECKLIST;
+
   readonly activeTab = signal<SuperTab>('stores');
+  readonly modalOpen = signal(false);
+  readonly editingStoreId = signal<string | null>(null);
+  readonly formDirty = signal(false);
+  readonly confirmCloseOpen = signal(false);
 
   storeName = '';
-  storeSlug = '';
+  storeDescription = '';
+  logoUrl = '';
+  bannerUrl = '';
   styleTag: StoreStyleTag = 'URBANO';
   accentPreset: StoreAccentPreset = 'chrome';
   commissionPct = 10;
   shippingFeeCop = 12000;
   settlementCycle: SettlementCycle = 'weekly';
+  storeIsActive = true;
 
   settlementStoreId = '';
   periodStart = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
@@ -308,24 +596,127 @@ export class SuperAdminComponent implements OnInit {
     return map;
   });
 
+  constructor() {
+    effect(() => {
+      const stores = this.superAdmin.stores();
+      if (stores.length && !this.settlementStoreId) {
+        this.settlementStoreId = stores[0].id;
+      }
+    });
+  }
+
   ngOnInit(): void {
     void this.superAdmin.loadAll();
   }
 
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (this.modalOpen()) {
+      this.requestCloseModal();
+    }
+  }
+
+  openCreateModal(): void {
+    this.editingStoreId.set(null);
+    this.storeName = '';
+    this.storeDescription = '';
+    this.logoUrl = '';
+    this.bannerUrl = '';
+    this.styleTag = 'URBANO';
+    this.accentPreset = 'chrome';
+    this.commissionPct = 10;
+    this.shippingFeeCop = 12000;
+    this.settlementCycle = 'weekly';
+    this.storeIsActive = true;
+    this.formDirty.set(false);
+    this.confirmCloseOpen.set(false);
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(store: StoreProfile): void {
+    this.editingStoreId.set(store.id);
+    this.storeName = store.name;
+    this.storeDescription = store.description ?? '';
+    this.logoUrl = store.logoUrl ?? '';
+    this.bannerUrl = store.bannerUrl ?? '';
+    this.styleTag = store.styleTag;
+    this.accentPreset = store.accentPreset;
+    this.commissionPct = store.commissionBps / 100;
+    this.shippingFeeCop = Math.round(store.shippingFeeCents / 100);
+    this.settlementCycle = store.settlementCycle;
+    this.storeIsActive = store.isActive;
+    this.formDirty.set(false);
+    this.confirmCloseOpen.set(false);
+    this.modalOpen.set(true);
+  }
+
+  markDirty(): void {
+    this.formDirty.set(true);
+  }
+
+  selectAccent(preset: StoreAccentPreset): void {
+    this.accentPreset = preset;
+    this.markDirty();
+  }
+
+  setCommissionPreset(pct: number): void {
+    this.commissionPct = pct;
+    this.markDirty();
+  }
+
+  requestCloseModal(): void {
+    if (this.formDirty() && !this.confirmCloseOpen()) {
+      this.confirmCloseOpen.set(true);
+      return;
+    }
+    this.forceCloseModal();
+  }
+
+  forceCloseModal(): void {
+    this.modalOpen.set(false);
+    this.confirmCloseOpen.set(false);
+    this.formDirty.set(false);
+    this.editingStoreId.set(null);
+  }
+
+  accentHex(preset: StoreAccentPreset): string {
+    return ACCENT_OPTIONS.find((o) => o.value === preset)?.hex ?? '#d4d4d8';
+  }
+
+  accentLabel(preset: StoreAccentPreset): string {
+    return ACCENT_OPTIONS.find((o) => o.value === preset)?.label ?? preset;
+  }
+
+  cycleLabel(cycle: SettlementCycle): string {
+    if (cycle === 'direct') return 'Directo';
+    if (cycle === 'biweekly') return 'Quincenal';
+    return 'Semanal';
+  }
+
   async submitStore(): Promise<void> {
-    if (!this.storeName.trim() || !this.storeSlug.trim()) return;
-    await this.superAdmin.createStore({
+    if (!this.storeName.trim()) return;
+    const payload = {
       name: this.storeName,
-      slug: this.storeSlug,
+      description: this.storeDescription,
+      logoUrl: this.logoUrl,
+      bannerUrl: this.bannerUrl,
       styleTag: this.styleTag,
       accentPreset: this.accentPreset,
       commissionPct: this.commissionPct,
       shippingFeeCop: this.shippingFeeCop,
-      settlementCycle: this.settlementCycle
-    });
+      settlementCycle: this.settlementCycle,
+      isActive: this.storeIsActive
+    };
+
+    const editId = this.editingStoreId();
+    if (editId) {
+      await this.superAdmin.updateStore(editId, payload);
+    } else {
+      await this.superAdmin.createStore(payload);
+    }
+
     if (!this.superAdmin.error()) {
-      this.storeName = '';
-      this.storeSlug = '';
+      this.forceCloseModal();
     }
   }
 

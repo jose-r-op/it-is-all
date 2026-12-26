@@ -1,7 +1,4 @@
-/* Import de tipografía moderna para complementar la estética Streetwear */
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Syne:wght@700;800&display=swap');
-
-/* Fuente gótica local de la marca IT IS ALL */
+/* Fuente gótica local de la marca IT IS ALL (Google Fonts se carga desde index.html) */
 @font-face {
   font-family: 'AngelWish';
   src: url('/assets/fonts/Angel-wish.ttf') format('truetype');

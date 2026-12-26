@@ -31,6 +31,7 @@ export interface StoreRow {
   id: string;
   slug: string;
   name: string;
+  description?: string | null;
   style_tag: StoreStyleTag;
   accent_preset: StoreAccentPreset;
   logo_url: string | null;
@@ -46,6 +47,7 @@ export interface StoreProfile {
   id: string;
   slug: string;
   name: string;
+  description: string | null;
   styleTag: StoreStyleTag;
   accentPreset: StoreAccentPreset;
   logoUrl: string | null;
@@ -85,6 +87,7 @@ export function mapStoreRow(row: StoreRow): StoreProfile {
     id: row.id,
     slug: row.slug,
     name: row.name,
+    description: row.description ?? null,
     styleTag: row.style_tag,
     accentPreset: row.accent_preset,
     logoUrl: row.logo_url,
@@ -94,6 +97,18 @@ export function mapStoreRow(row: StoreRow): StoreProfile {
     settlementCycle: row.settlement_cycle ?? 'weekly',
     isActive: row.is_active !== false
   };
+}
+
+/** Genera un identificador interno de URL a partir del nombre de la tienda. */
+export function slugifyStoreName(name: string): string {
+  const base = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || `tienda-${Date.now().toString(36)}`;
 }
 
 /** Convierte un UUID en un entero positivo estable para mantener compatibilidad con CartItem.key. */

@@ -34,6 +34,9 @@ create policy "Permitir lectura pública de productos disponibles"
   to anon, authenticated
   using (available = true);
 
+grant usage on schema public to anon, authenticated;
+grant select on public.products to anon, authenticated;
+
 -- 4) Bucket público para fotos de las prendas (Storage > products)
 insert into storage.buckets (id, name, public)
 values ('products', 'products', true)
@@ -57,6 +60,6 @@ insert into public.products (name, category, price, badge, tagline, symbol, desc
   ('CHALECO TÁCTICO UTILITY TECH', 'JACKETS', 180000, 'TECHWEAR', 'Ripstop antidesgarro / Hebillas magnéticas', '☩', 'Múltiples compartimentos con cierres sellados y arnés lateral regulable.', 'M, L', '/assets/products/product-8.jpeg', true, false),
   ('TEE HEAVYWEIGHT LOGO EMBROIDERY', 'TEES', 85000, 'DROP', '280GSM cuello cerrado / Bordado frontal', '◈', 'Corte cuadrado estructurado con tipografía gótica bordada en hilo plata mate.', 'S, M, L, XL', '/assets/products/product-9.jpeg', true, false),
   ('SHORT CARGO OVERSIZED TECH', 'PANTS & TECH', 135000, 'NUEVO', 'Cintura elasticada con cordón / 6 bolsillos', '▲', 'Silueta bajo la rodilla en gabardina pesada con bolsillos fuelle.', 'S, M, L, XL', '/assets/products/product-10.jpeg', true, false),
-  ('BUSO HOODIE DARKWEAR VINTAGE', 'HOODIES & SWEATERS', 180000, 'AGOTADO', 'WhatsApp Image 2026-11-04 at 15.49.26 (Vendido)', '✝', 'Buso de algodón con detalles oscuros. Prenda vendida - desactivada.', 'M, L', '/assets/products/product-11.jpeg', false, false),
+  ('BUSO HOODIE DARKWEAR VINTAGE', 'HOODIES & SWEATERS', 180000, 'AGOTADO', 'Edición archivada / Vendido', '✝', 'Buso de algodón con detalles oscuros. Prenda vendida - desactivada.', 'M, L', '/assets/products/product-11.jpeg', false, false),
   ('WINDBREAKER REFLECTIVE MATRIX', 'JACKETS', 230000, 'EDICIÓN ESPECIAL', 'Impermeable cortaviento / Detalles 3M', '✕', 'Chaqueta ligera con forro interior de malla transpirable y logos que reaccionan a la luz.', 'M, L, XL', '/assets/products/product-12.jpeg', true, true)
 on conflict do nothing;

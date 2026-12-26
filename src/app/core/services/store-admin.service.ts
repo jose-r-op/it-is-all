@@ -1,4 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
+import { environment } from '../../../environments/environment';
 import { MultiProductRow, OrderStatus, ProductCategory, ProductMediaItem } from '../models/store.model';
 import { DevDemoService } from './dev-demo.service';
 import { MediaCompressionService } from './media-compression.service';
@@ -97,27 +98,30 @@ export class StoreAdminService {
           .select(MT_PRODUCT_COLUMNS)
           .eq('store_id', storeId)
           .order('created_at', { ascending: false })
-          .limit(101),
+          .limit(200),
         client
           .from('orders')
           .select(ORDER_COLUMNS)
           .eq('store_id', storeId)
           .order('created_at', { ascending: false })
-          .limit(51),
+          .limit(200),
         client
           .from('settlements')
           .select(SETTLEMENT_COLUMNS)
           .eq('store_id', storeId)
           .order('period_end', { ascending: false })
-          .limit(25)
+          .limit(50)
       ]);
 
       if (productsRes.error) throw productsRes.error;
+      if (ordersRes.error) throw ordersRes.error;
+      if (settlementsRes.error) throw settlementsRes.error;
+
       const productList = (productsRes.data ?? []) as MultiProductRow[];
       this.products.set(productList);
 
       if (productList.length) {
-        const { data: mediaRows } = await client
+        const { data: mediaRows, error: mediaErr } = await client
           .from('product_media')
           .select('id, product_id, media_type, thumb_url, detail_url, duration_ms, sort_order')
           .in(
@@ -125,6 +129,8 @@ export class StoreAdminService {
             productList.map((p) => p.id)
           )
           .order('sort_order', { ascending: true });
+
+        if (mediaErr) throw mediaErr;
 
         const grouped: Record<string, ProductMediaItem[]> = {};
         for (const m of (mediaRows ?? []) as Array<{
@@ -164,6 +170,13 @@ export class StoreAdminService {
   async createProduct(input: CreateProductInput): Promise<void> {
     const sid = this.storeId();
     if (!sid) throw new Error('store_id no disponible.');
+    if (!input.name.trim()) throw new Error('El nombre del producto es obligatorio.');
+    if (!Number.isFinite(input.priceCop) || input.priceCop <= 0) {
+      throw new Error('El precio debe ser mayor a 0.');
+    }
+    if (!Number.isFinite(input.stock) || input.stock < 0) {
+      throw new Error('El stock debe ser un entero mayor o igual a 0.');
+    }
     if (input.images.length > 5) throw new Error('Máximo 5 fotos por producto.');
 
     let videoDurationMs: number | null = null;
@@ -195,29 +208,12 @@ export class StoreAdminService {
       return;
     }
 
+    const client = await this.supabase.getClient();
+    const productId = crypto.randomUUID();
+    const uploadedPaths: string[] = [];
+    let productInserted = false;
+
     try {
-      const client = await this.supabase.getClient();
-      const priceCents = Math.round(input.priceCop * 100);
-
-      const { data: created, error: insertErr } = await client
-        .from('mt_products')
-        .insert({
-          store_id: sid,
-          category: input.category,
-          name: input.name.trim(),
-          description: input.description.trim() || null,
-          price_cents: priceCents,
-          stock: Math.max(0, Math.floor(input.stock)),
-          attributes: input.attributes,
-          featured: input.featured,
-          is_active: true
-        })
-        .select(MT_PRODUCT_COLUMNS)
-        .single();
-
-      if (insertErr) throw insertErr;
-      const product = created as MultiProductRow;
-
       const mediaInserts: Array<{
         product_id: string;
         store_id: string;
@@ -228,12 +224,12 @@ export class StoreAdminService {
         sort_order: number;
       }> = [];
 
-      // Comprimir a WebP (480px y 960px) y subir cada imagen
+      // 1. Comprimir y subir imágenes primero para evitar productos activos sin fotos si falla la subida
       for (let i = 0; i < input.images.length; i++) {
         const pair = await this.compressor.compressProductImage(input.images[i]);
         const stamp = `${Date.now()}-${i}`;
-        const thumbPath = `${sid}/${product.id}/thumb-${stamp}.webp`;
-        const detailPath = `${sid}/${product.id}/detail-${stamp}.webp`;
+        const thumbPath = `${sid}/${productId}/thumb-${stamp}.webp`;
+        const detailPath = `${sid}/${productId}/detail-${stamp}.webp`;
 
         const [thumbUp, detailUp] = await Promise.all([
           client.storage.from('products').upload(thumbPath, pair.thumb, {
@@ -248,6 +244,8 @@ export class StoreAdminService {
           })
         ]);
 
+        if (!thumbUp.error) uploadedPaths.push(thumbPath);
+        if (!detailUp.error) uploadedPaths.push(detailPath);
         if (thumbUp.error) throw thumbUp.error;
         if (detailUp.error) throw detailUp.error;
 
@@ -255,7 +253,7 @@ export class StoreAdminService {
         const detailUrl = client.storage.from('products').getPublicUrl(detailPath).data.publicUrl;
 
         mediaInserts.push({
-          product_id: product.id,
+          product_id: productId,
           store_id: sid,
           media_type: 'image',
           thumb_url: thumbUrl,
@@ -265,20 +263,26 @@ export class StoreAdminService {
         });
       }
 
-      // Subir video <= 6s
+      // 2. Comprimir video opcional con worker FFmpeg si está configurado (fallback a archivo original)
       if (input.video && videoDurationMs !== null) {
-        const ext = input.video.name.split('.').pop()?.toLowerCase() || 'mp4';
-        const videoPath = `${sid}/${product.id}/clip-${Date.now()}.${ext}`;
-        const videoUp = await client.storage.from('products').upload(videoPath, input.video, {
-          contentType: input.video.type || 'video/mp4',
+        const compressedVideo = environment.ffmpegWorkerUrl
+          ? await this.compressor.compressVideoWithWorker(input.video, environment.ffmpegWorkerUrl)
+          : null;
+        const fileToUpload = compressedVideo ?? input.video;
+        const ext = fileToUpload.name.split('.').pop()?.toLowerCase() || 'mp4';
+        const videoPath = `${sid}/${productId}/clip-${Date.now()}.${ext}`;
+
+        const videoUp = await client.storage.from('products').upload(videoPath, fileToUpload, {
+          contentType: fileToUpload.type || 'video/mp4',
           cacheControl: '31536000',
           upsert: false
         });
         if (videoUp.error) throw videoUp.error;
+        uploadedPaths.push(videoPath);
 
         const videoUrl = client.storage.from('products').getPublicUrl(videoPath).data.publicUrl;
         mediaInserts.push({
-          product_id: product.id,
+          product_id: productId,
           store_id: sid,
           media_type: 'video',
           thumb_url: null,
@@ -288,12 +292,37 @@ export class StoreAdminService {
         });
       }
 
+      // 3. Insertar producto y registros de media; si falla media, limpiar producto y archivos subidos
+      const priceCents = Math.round(input.priceCop * 100);
+      const { error: insertErr } = await client.from('mt_products').insert({
+        id: productId,
+        store_id: sid,
+        category: input.category,
+        name: input.name.trim(),
+        description: input.description.trim() || null,
+        price_cents: priceCents,
+        stock: Math.max(0, Math.floor(input.stock)),
+        attributes: input.attributes,
+        featured: input.featured,
+        is_active: true
+      });
+      if (insertErr) throw insertErr;
+      productInserted = true;
+
       if (mediaInserts.length) {
         const { error: mediaErr } = await client.from('product_media').insert(mediaInserts);
         if (mediaErr) throw mediaErr;
       }
 
       await this.loadDashboard();
+    } catch (err) {
+      if (productInserted) {
+        await client.from('mt_products').delete().eq('id', productId);
+      }
+      if (uploadedPaths.length) {
+        await client.storage.from('products').remove(uploadedPaths);
+      }
+      throw err;
     } finally {
       this.saving.set(false);
     }
@@ -301,8 +330,12 @@ export class StoreAdminService {
 
   async toggleProductActive(product: MultiProductRow): Promise<void> {
     if (this.isDemoMode) {
+      const next = !product.is_active;
+      this.demo.mtProducts.update((list) =>
+        list.map((p) => (p.id === product.id ? { ...p, is_active: next } : p))
+      );
       this.products.update((list) =>
-        list.map((p) => (p.id === product.id ? { ...p, is_active: !p.is_active } : p))
+        list.map((p) => (p.id === product.id ? { ...p, is_active: next } : p))
       );
       return;
     }
@@ -321,8 +354,15 @@ export class StoreAdminService {
   }
 
   async updateStock(product: MultiProductRow, stock: number): Promise<void> {
+    if (!Number.isFinite(stock)) {
+      this.error.set('Ingresa un valor numérico válido para el stock.');
+      return;
+    }
     const safeStock = Math.max(0, Math.floor(stock));
     if (this.isDemoMode) {
+      this.demo.mtProducts.update((list) =>
+        list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
+      );
       this.products.update((list) =>
         list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
       );

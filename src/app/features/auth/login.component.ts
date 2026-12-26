@@ -24,6 +24,7 @@ import { SupabaseService } from '../../core/services/supabase.service';
               id="email"
               name="email"
               type="email"
+              autocomplete="email"
               required
               [(ngModel)]="email"
               class="w-full px-3 py-2 rounded bg-dark-surface border border-dark-border text-sm text-white focus:outline-none focus:border-white/30"
@@ -37,6 +38,7 @@ import { SupabaseService } from '../../core/services/supabase.service';
               id="password"
               name="password"
               type="password"
+              autocomplete="current-password"
               required
               [(ngModel)]="password"
               class="w-full px-3 py-2 rounded bg-dark-surface border border-dark-border text-sm text-white focus:outline-none focus:border-white/30"
@@ -81,9 +83,9 @@ import { SupabaseService } from '../../core/services/supabase.service';
               </button>
             </div>
             <div class="flex flex-wrap justify-center gap-2 pt-1 text-[10px] font-mono text-zinc-400">
-              <a routerLink="/t/nocturne-studio" class="underline hover:text-white">/t/nocturne-studio</a>
-              <a routerLink="/t/aura-parfum" class="underline hover:text-white">/t/aura-parfum</a>
-              <a routerLink="/t/chronos-vault" class="underline hover:text-white">/t/chronos-vault</a>
+              <a routerLink="/t/nocturne-studio" class="underline hover:text-white">Ver Nocturne</a>
+              <a routerLink="/t/aura-parfum" class="underline hover:text-white">Ver Aura Parfum</a>
+              <a routerLink="/t/chronos-vault" class="underline hover:text-white">Ver Chronos</a>
             </div>
           </div>
         }

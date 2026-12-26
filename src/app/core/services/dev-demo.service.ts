@@ -10,6 +10,7 @@ const DEMO_STORES: StoreProfile[] = [
     id: 'demo-store-1',
     slug: 'nocturne-studio',
     name: 'NOCTURNE STUDIO',
+    description: 'Prendas heavyweight y siluetas darkwear diseñadas en tirajes limitados.',
     styleTag: 'DARK / GÓTICO',
     accentPreset: 'chrome',
     logoUrl: '/assets/products/product-1.jpeg',
@@ -23,6 +24,7 @@ const DEMO_STORES: StoreProfile[] = [
     id: 'demo-store-2',
     slug: 'aura-parfum',
     name: 'AURA PARFUM',
+    description: 'Alta perfumería árabe y nicho con extracción EDP de larga fijación.',
     styleTag: 'PERFUMERÍA',
     accentPreset: 'champagne',
     logoUrl: '/assets/products/product-4.jpeg',
@@ -36,6 +38,7 @@ const DEMO_STORES: StoreProfile[] = [
     id: 'demo-store-3',
     slug: 'chronos-vault',
     name: 'CHRONOS VAULT',
+    description: 'Relojería sobria en acero 316L y cristal zafiro para uso diario y ejecutivo.',
     styleTag: 'RELOJERÍA',
     accentPreset: 'steel_blue',
     logoUrl: '/assets/products/product-8.jpeg',
@@ -112,8 +115,9 @@ export class DevDemoService {
       subtotal_cents: 26500000,
       commission_cents: 2650000,
       shipping_fee_cents: 1200000,
-      net_to_store_cents: 22650000,
+      net_to_store_cents: 23850000,
       status: 'PENDIENTE',
+      settlement_id: null,
       created_at: '2026-12-24T18:00:00Z'
     },
     {
@@ -127,8 +131,9 @@ export class DevDemoService {
       subtotal_cents: 18500000,
       commission_cents: 2220000,
       shipping_fee_cents: 1200000,
-      net_to_store_cents: 15080000,
+      net_to_store_cents: 16280000,
       status: 'ENTREGADO',
+      settlement_id: 'set-demo-1',
       created_at: '2026-12-22T15:00:00Z'
     }
   ]);
@@ -142,7 +147,7 @@ export class DevDemoService {
       gross_cents: 18500000,
       commission_cents: 2220000,
       shipping_cents: 1200000,
-      net_paid_cents: 15080000,
+      net_paid_cents: 16280000,
       status: 'PENDIENTE',
       paid_at: null,
       created_at: '2026-12-24T20:00:00Z'

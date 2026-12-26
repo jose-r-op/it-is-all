@@ -6,12 +6,82 @@ import { join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8787);
 const MAX_SECONDS = Number(process.env.MAX_VIDEO_SECONDS || 6);
+const MAX_INPUT_BYTES = Number(process.env.MAX_INPUT_BYTES || 26_214_400); // 25 MB
+const MAX_OUTPUT_BYTES = Number(process.env.MAX_OUTPUT_BYTES || 1_572_864); // 1.5 MB
+const FFMPEG_TIMEOUT_MS = Number(process.env.FFMPEG_TIMEOUT_MS || 30_000);
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || '*').trim();
+const WORKER_TOKEN = (process.env.WORKER_TOKEN || '').trim();
+
+const MIME_TO_EXT = new Map([
+  ['video/mp4', '.mp4'],
+  ['video/webm', '.webm'],
+  ['video/quicktime', '.mov']
+]);
+
+function setCorsHeaders(res, reqOrigin) {
+  const allowOrigin =
+    ALLOWED_ORIGIN === '*'
+      ? '*'
+      : ALLOWED_ORIGIN.split(',')
+          .map((o) => o.trim())
+          .includes(reqOrigin || '')
+        ? reqOrigin
+        : '';
+  if (allowOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowOrigin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function readRequestBodyWithLimit(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      req.resume();
+      reject(Object.assign(new Error(`El video supera el límite de entrada (${maxBytes} bytes).`), { statusCode: 413 }));
+      return;
+    }
+
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        fail(Object.assign(new Error(`El video supera el límite de entrada (${maxBytes} bytes).`), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => fail(err));
+  });
+}
 
 /**
- * Worker ligero para transcodificar clips <= 6s a MP4 720p < 1.5 MB con faststart.
- * Recibe un multipart/raw video en POST /compress-video y retorna el MP4 optimizado.
+ * Transcodifica clips <= MAX_SECONDS a MP4 720p con faststart y tamaño acotado.
  */
-function transcodeWithFfmpeg(inputPath: string, outputPath: string): Promise<void> {
+function transcodeWithFfmpeg(inputPath, outputPath) {
   return new Promise((resolve, reject) => {
     const args = [
       '-y',
@@ -42,8 +112,24 @@ function transcodeWithFfmpeg(inputPath: string, outputPath: string): Promise<voi
 
     const proc = spawn('ffmpeg', args);
     let stderr = '';
-    proc.stderr.on('data', (chunk) => (stderr += chunk.toString()));
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill('SIGKILL');
+      reject(Object.assign(new Error('Tiempo de espera agotado al transcodificar el video.'), { statusCode: 504 }));
+    }, FFMPEG_TIMEOUT_MS);
+
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-1000);
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) return;
       if (code === 0) resolve();
       else reject(new Error(`ffmpeg exited with code ${code}: ${stderr.slice(-300)}`));
     });
@@ -51,48 +137,79 @@ function transcodeWithFfmpeg(inputPath: string, outputPath: string): Promise<voi
 }
 
 const server = createServer(async (req, res) => {
-  if (req.method === 'GET' && req.url === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
+  setCorsHeaders(res, req.headers.origin);
 
-  if (req.method !== 'POST' || req.url !== '/compress-video') {
-    res.writeHead(404);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
     res.end();
     return;
   }
 
+  let pathname = '/';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch {
+    sendJson(res, 400, { error: 'URL inválida.' });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/health') {
+    sendJson(res, 200, { ok: true, maxSeconds: MAX_SECONDS, maxOutputBytes: MAX_OUTPUT_BYTES });
+    return;
+  }
+
+  if (req.method !== 'POST' || pathname !== '/compress-video') {
+    sendJson(res, 404, { error: 'Ruta no encontrada.' });
+    return;
+  }
+
+  if (WORKER_TOKEN) {
+    const auth = req.headers.authorization || '';
+    if (auth !== `Bearer ${WORKER_TOKEN}`) {
+      sendJson(res, 401, { error: 'No autorizado.' });
+      return;
+    }
+  }
+
+  const contentType = String(req.headers['content-type'] || 'video/mp4').split(';')[0].trim().toLowerCase();
+  const ext = MIME_TO_EXT.get(contentType) || '.mp4';
+
   const workDir = await mkdtemp(join(tmpdir(), 'clip-'));
   try {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const inputBuffer = Buffer.concat(chunks);
-    const inPath = join(workDir, 'input.mp4');
+    const inputBuffer = await readRequestBodyWithLimit(req, MAX_INPUT_BYTES);
+    if (!inputBuffer.length) {
+      sendJson(res, 400, { error: 'El cuerpo de la petición está vacío.' });
+      return;
+    }
+
+    const inPath = join(workDir, `input${ext}`);
     const outPath = join(workDir, 'output.mp4');
 
     await writeFile(inPath, inputBuffer);
     await transcodeWithFfmpeg(inPath, outPath);
 
     const info = await stat(outPath);
-    if (info.size > 1_572_864) {
-      res.writeHead(413, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Video supera 1.5 MB tras compresión.' }));
+    if (info.size > MAX_OUTPUT_BYTES) {
+      sendJson(res, 413, {
+        error: `Video supera ${(MAX_OUTPUT_BYTES / 1_048_576).toFixed(2)} MB tras compresión.`
+      });
       return;
     }
 
     const optimized = await readFile(outPath);
     res.writeHead(200, {
       'Content-Type': 'video/mp4',
-      'Cache-Control': 'public, max-age=31536000, immutable'
+      'Content-Length': String(optimized.length),
+      'Cache-Control': 'no-store'
     });
     res.end(optimized);
   } catch (err) {
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Error procesando video' }));
+    const statusCode = err && typeof err === 'object' && 'statusCode' in err ? Number(err.statusCode) : 500;
+    sendJson(res, statusCode, { error: err instanceof Error ? err.message : 'Error procesando video.' });
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
 });
 
+server.requestTimeout = FFMPEG_TIMEOUT_MS + 10_000;
 server.listen(PORT, () => console.log(`FFmpeg worker escuchando en :${PORT}`));
