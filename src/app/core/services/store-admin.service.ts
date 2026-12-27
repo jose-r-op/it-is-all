@@ -1,6 +1,12 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { MultiProductRow, OrderStatus, ProductCategory, ProductMediaItem } from '../models/store.model';
+import {
+  LogisticsMode,
+  MultiProductRow,
+  OrderStatus,
+  ProductCategory,
+  ProductMediaItem
+} from '../models/store.model';
 import { DevDemoService } from './dev-demo.service';
 import { MediaCompressionService } from './media-compression.service';
 import { SupabaseService } from './supabase.service';
@@ -16,6 +22,7 @@ export interface StoreOrderRow {
   shipping_fee_cents: number;
   net_to_store_cents: number;
   status: OrderStatus;
+  logistics_mode?: LogisticsMode;
   created_at: string;
 }
 
@@ -46,7 +53,7 @@ export interface CreateProductInput {
 const MT_PRODUCT_COLUMNS =
   'id, store_id, category, name, description, price_cents, stock, attributes, is_active, featured, created_at';
 const ORDER_COLUMNS =
-  'id, order_code, customer_name, customer_phone, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, created_at';
+  'id, order_code, customer_name, customer_phone, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, logistics_mode, created_at';
 const SETTLEMENT_COLUMNS =
   'id, period_start, period_end, gross_cents, commission_cents, shipping_cents, net_paid_cents, status, paid_at';
 
@@ -380,5 +387,47 @@ export class StoreAdminService {
     this.products.update((list) =>
       list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
     );
+  }
+
+  /** Permite a la tienda confirmar y despachar sus propios pedidos con LOGISTICA_TIENDA. */
+  async manageOwnLogisticsOrder(
+    orderId: string,
+    nextStatus: 'CONFIRMADO' | 'EN_RUTA' | 'ENTREGADO' | 'CANCELADO'
+  ): Promise<void> {
+    this.error.set(null);
+
+    if (this.isDemoMode) {
+      const target = this.demo.superOrders().find((o) => o.id === orderId);
+      if (!target || target.logistics_mode !== 'LOGISTICA_TIENDA') {
+        this.error.set('Este pedido pertenece a la logística de la plataforma.');
+        return;
+      }
+      if (target.status === 'ENTREGADO' && nextStatus === 'CANCELADO') {
+        this.error.set('No se puede cancelar un pedido ya ENTREGADO.');
+        return;
+      }
+      this.demo.superOrders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
+      );
+      this.orders.set(this.demo.getStoreOrdersForDemo());
+      return;
+    }
+
+    this.saving.set(true);
+    try {
+      const client = await this.supabase.getClient();
+      const { error } = await client.rpc('store_manage_own_order_logistics', {
+        p_order_id: orderId,
+        p_next_status: nextStatus
+      });
+      if (error) throw error;
+      this.orders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
+      );
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar el pedido particular.');
+    } finally {
+      this.saving.set(false);
+    }
   }
 }

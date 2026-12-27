@@ -1,5 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import {
+  LogisticsMode,
   OrderStatus,
   SettlementCycle,
   StoreAccentPreset,
@@ -25,6 +26,7 @@ export interface SuperOrderRow {
   shipping_fee_cents: number;
   net_to_store_cents: number;
   status: OrderStatus;
+  logistics_mode?: LogisticsMode;
   settlement_id?: string | null;
   created_at: string;
 }
@@ -51,15 +53,16 @@ export interface CreateStoreInput {
   commissionPct: number;
   shippingFeeCop: number;
   settlementCycle: SettlementCycle;
+  logisticsMode?: LogisticsMode;
   isActive?: boolean;
   logoUrl?: string;
   bannerUrl?: string;
 }
 
 const STORE_COLUMNS =
-  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, is_active, created_at';
+  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const ORDER_COLUMNS =
-  'id, order_code, store_id, customer_name, customer_phone, shipping_address, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, settlement_id, created_at';
+  'id, order_code, store_id, customer_name, customer_phone, shipping_address, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, logistics_mode, settlement_id, created_at';
 const SETTLEMENT_COLUMNS =
   'id, store_id, period_start, period_end, gross_cents, commission_cents, shipping_cents, net_paid_cents, status, paid_at, created_at';
 
@@ -136,6 +139,7 @@ export class SuperAdminService {
         commissionBps: Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100),
         shippingFeeCents: Math.round(Math.max(0, input.shippingFeeCop) * 100),
         settlementCycle: input.settlementCycle,
+        logisticsMode: input.logisticsMode ?? 'LOGISTICA_PROPIA',
         isActive: active
       };
       this.demo.stores.update((list) => [newStore, ...list]);
@@ -156,6 +160,7 @@ export class SuperAdminService {
         commission_bps: Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100),
         shipping_fee_cents: Math.round(Math.max(0, input.shippingFeeCop) * 100),
         settlement_cycle: input.settlementCycle,
+        logistics_mode: input.logisticsMode ?? 'LOGISTICA_PROPIA',
         logo_url: input.logoUrl?.trim() || null,
         banner_url: input.bannerUrl?.trim() || null,
         is_active: active
@@ -190,6 +195,7 @@ export class SuperAdminService {
                 commissionBps: Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100),
                 shippingFeeCents: Math.round(Math.max(0, input.shippingFeeCop) * 100),
                 settlementCycle: input.settlementCycle,
+                logisticsMode: input.logisticsMode ?? s.logisticsMode,
                 isActive: nextActive
               }
             : s
@@ -214,7 +220,8 @@ export class SuperAdminService {
           ...(input.bannerUrl !== undefined ? { banner_url: input.bannerUrl.trim() || null } : {}),
           commission_bps: Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100),
           shipping_fee_cents: Math.round(Math.max(0, input.shippingFeeCop) * 100),
-          settlement_cycle: input.settlementCycle
+          settlement_cycle: input.settlementCycle,
+          ...(input.logisticsMode ? { logistics_mode: input.logisticsMode } : {})
         })
         .eq('id', storeId);
 
@@ -316,6 +323,34 @@ export class SuperAdminService {
       this.orders.update((list) => list.map((o) => (o.id === orderId ? { ...o, status } : o)));
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar el estado del pedido.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async updateOrderLogisticsMode(orderId: string, logisticsMode: LogisticsMode): Promise<void> {
+    this.error.set(null);
+    if (this.isDemoMode) {
+      this.demo.superOrders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, logistics_mode: logisticsMode } : o))
+      );
+      this.orders.set(this.demo.superOrders());
+      return;
+    }
+
+    this.busy.set(true);
+    try {
+      const client = await this.supabase.getClient();
+      const { error } = await client.rpc('update_order_logistics_mode_admin', {
+        p_order_id: orderId,
+        p_logistics_mode: logisticsMode
+      });
+      if (error) throw error;
+      this.orders.update((list) =>
+        list.map((o) => (o.id === orderId ? { ...o, logistics_mode: logisticsMode } : o))
+      );
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : 'No se pudo cambiar la modalidad logística.');
     } finally {
       this.busy.set(false);
     }

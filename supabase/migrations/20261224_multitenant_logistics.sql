@@ -45,11 +45,24 @@ CREATE TABLE IF NOT EXISTS public.stores (
   commission_bps integer NOT NULL DEFAULT 1000 CHECK (commission_bps BETWEEN 0 AND 5000),
   shipping_fee_cents bigint NOT NULL DEFAULT 1200000 CHECK (shipping_fee_cents >= 0),
   settlement_cycle text NOT NULL DEFAULT 'weekly' CHECK (settlement_cycle IN ('direct', 'weekly', 'biweekly')),
+  logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA' CHECK (logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA')),
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS description text;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA';
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'stores_logistics_mode_check'
+      AND conrelid = 'public.stores'::regclass
+  ) THEN
+    ALTER TABLE public.stores
+      ADD CONSTRAINT stores_logistics_mode_check CHECK (logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA'));
+  END IF;
+END $$;
 
 -- 2. Usuarios de Tienda
 CREATE TABLE IF NOT EXISTS public.store_users (
@@ -137,12 +150,28 @@ CREATE TABLE IF NOT EXISTS public.orders (
   status text NOT NULL DEFAULT 'PENDIENTE' CHECK (
     status IN ('PENDIENTE', 'CONFIRMADO', 'RECOGIDO_EN_TIENDA', 'EN_RUTA', 'ENTREGADO', 'CANCELADO')
   ),
+  logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA' CHECK (
+    logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA')
+  ),
   settlement_id uuid REFERENCES public.settlements(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS settlement_id uuid REFERENCES public.settlements(id) ON DELETE SET NULL;
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA';
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'orders_logistics_mode_check'
+      AND conrelid = 'public.orders'::regclass
+  ) THEN
+    ALTER TABLE public.orders
+      ADD CONSTRAINT orders_logistics_mode_check CHECK (logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA'));
+  END IF;
+END $$;
 
 DO $$
 BEGIN
@@ -406,6 +435,7 @@ SET search_path = ''
 AS $$
 DECLARE
   v_status text;
+  v_logistics text;
   v_item record;
   v_stock integer;
 BEGIN
@@ -413,7 +443,7 @@ BEGIN
     RAISE EXCEPTION 'Solo super_admin puede confirmar pedidos';
   END IF;
 
-  SELECT status INTO v_status FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  SELECT status, logistics_mode INTO v_status, v_logistics FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Pedido no encontrado';
   END IF;
@@ -447,7 +477,9 @@ BEGIN
   END LOOP;
 
   UPDATE public.orders SET status = 'CONFIRMADO' WHERE id = p_order_id;
-  INSERT INTO public.shipments (order_id) VALUES (p_order_id) ON CONFLICT (order_id) DO NOTHING;
+  INSERT INTO public.shipments (order_id, carrier)
+  VALUES (p_order_id, COALESCE(v_logistics, 'LOGISTICA_PROPIA'))
+  ON CONFLICT (order_id) DO UPDATE SET carrier = EXCLUDED.carrier;
 END;
 $$;
 
@@ -493,7 +525,7 @@ BEGIN
     RAISE EXCEPTION 'El pedido no contiene productos';
   END IF;
 
-  SELECT id, commission_bps, shipping_fee_cents, is_active
+  SELECT id, commission_bps, shipping_fee_cents, logistics_mode, is_active
   INTO v_store
   FROM public.stores
   WHERE id = p_store_id;
@@ -542,11 +574,12 @@ BEGIN
   INSERT INTO public.orders (
     order_code, store_id, customer_name, customer_phone,
     shipping_address, city, subtotal_cents, commission_cents,
-    shipping_fee_cents, net_to_store_cents, status
+    shipping_fee_cents, net_to_store_cents, status, logistics_mode
   ) VALUES (
     v_clean_code, p_store_id, v_clean_name, v_clean_phone,
     v_clean_addr, COALESCE(NULLIF(btrim(COALESCE(p_city, '')), ''), 'Colombia'),
-    v_subtotal, v_commission, v_store.shipping_fee_cents, v_net, 'PENDIENTE'
+    v_subtotal, v_commission, v_store.shipping_fee_cents, v_net, 'PENDIENTE',
+    COALESCE(v_store.logistics_mode, 'LOGISTICA_PROPIA')
   )
   RETURNING id INTO v_order_id;
 
@@ -849,3 +882,134 @@ $$;
 
 REVOKE ALL ON FUNCTION public.set_store_active_cascade(uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.set_store_active_cascade(uuid, boolean) TO authenticated;
+
+-- ==========================================
+-- RPC PARA CAMBIAR RESPONSABLE LOGÍSTICO (SUPER_ADMIN)
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.update_order_logistics_mode_admin(p_order_id uuid, p_logistics_mode text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF (SELECT public.auth_role()) <> 'super_admin' THEN
+    RAISE EXCEPTION 'Solo super_admin puede cambiar la modalidad logística';
+  END IF;
+
+  IF p_logistics_mode NOT IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA') THEN
+    RAISE EXCEPTION 'Modalidad logística inválida: %', p_logistics_mode;
+  END IF;
+
+  UPDATE public.orders
+  SET logistics_mode = p_logistics_mode
+  WHERE id = p_order_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Pedido no encontrado';
+  END IF;
+
+  UPDATE public.shipments
+  SET carrier = p_logistics_mode
+  WHERE order_id = p_order_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.update_order_logistics_mode_admin(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.update_order_logistics_mode_admin(uuid, text) TO authenticated;
+
+-- ==========================================
+-- RPC PARA QUE LA TIENDA GESTIONE SUS VENTAS CON LOGÍSTICA PARTICULAR
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.store_manage_own_order_logistics(p_order_id uuid, p_next_status text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_order record;
+  v_item record;
+  v_stock integer;
+BEGIN
+  IF (SELECT public.auth_role()) <> 'store_admin' THEN
+    RAISE EXCEPTION 'Solo el administrador de la tienda puede usar esta acción';
+  END IF;
+
+  IF p_next_status NOT IN ('CONFIRMADO', 'EN_RUTA', 'ENTREGADO', 'CANCELADO') THEN
+    RAISE EXCEPTION 'Estado no permitido para logística particular: %', p_next_status;
+  END IF;
+
+  SELECT id, store_id, status, logistics_mode
+  INTO v_order
+  FROM public.orders
+  WHERE id = p_order_id
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_order.store_id <> (SELECT public.auth_store_id()) THEN
+    RAISE EXCEPTION 'Pedido no encontrado para tu tienda';
+  END IF;
+
+  IF v_order.logistics_mode <> 'LOGISTICA_TIENDA' THEN
+    RAISE EXCEPTION 'Este pedido usa logística de la plataforma y solo puede gestionarlo SuperAdmin';
+  END IF;
+
+  IF v_order.status = 'ENTREGADO' AND p_next_status = 'CANCELADO' THEN
+    RAISE EXCEPTION 'No se puede cancelar un pedido ya ENTREGADO';
+  END IF;
+
+  -- Confirmar venta particular: descuenta stock atómicamente
+  IF v_order.status = 'PENDIENTE' AND p_next_status = 'CONFIRMADO' THEN
+    FOR v_item IN
+      SELECT oi.product_id, SUM(oi.quantity)::integer AS total_qty
+      FROM public.order_items oi
+      WHERE oi.order_id = p_order_id
+      GROUP BY oi.product_id
+      ORDER BY oi.product_id ASC
+    LOOP
+      SELECT p.stock INTO v_stock FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
+      IF NOT FOUND OR v_stock < v_item.total_qty THEN
+        RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
+      END IF;
+      UPDATE public.mt_products SET stock = stock - v_item.total_qty WHERE id = v_item.product_id;
+    END LOOP;
+
+    UPDATE public.orders SET status = 'CONFIRMADO' WHERE id = p_order_id;
+    INSERT INTO public.shipments (order_id, carrier)
+    VALUES (p_order_id, 'LOGISTICA_TIENDA')
+    ON CONFLICT (order_id) DO UPDATE SET carrier = 'LOGISTICA_TIENDA';
+    RETURN;
+  END IF;
+
+  IF v_order.status = 'PENDIENTE' AND p_next_status <> 'CANCELADO' THEN
+    RAISE EXCEPTION 'Primero debes confirmar la venta antes de despacharla';
+  END IF;
+
+  -- Cancelar tras haber descontado stock: reponer atómicamente
+  IF p_next_status = 'CANCELADO' AND v_order.status IN ('CONFIRMADO', 'RECOGIDO_EN_TIENDA', 'EN_RUTA') THEN
+    FOR v_item IN
+      SELECT oi.product_id, SUM(oi.quantity)::integer AS total_qty
+      FROM public.order_items oi
+      WHERE oi.order_id = p_order_id
+      GROUP BY oi.product_id
+      ORDER BY oi.product_id ASC
+    LOOP
+      PERFORM 1 FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
+      UPDATE public.mt_products SET stock = stock + v_item.total_qty WHERE id = v_item.product_id;
+    END LOOP;
+  END IF;
+
+  UPDATE public.orders SET status = p_next_status WHERE id = p_order_id;
+
+  IF p_next_status = 'ENTREGADO' THEN
+    INSERT INTO public.shipments (order_id, carrier, delivered_at)
+    VALUES (p_order_id, 'LOGISTICA_TIENDA', now())
+    ON CONFLICT (order_id) DO UPDATE
+      SET carrier = 'LOGISTICA_TIENDA',
+          delivered_at = COALESCE(public.shipments.delivered_at, EXCLUDED.delivered_at);
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.store_manage_own_order_logistics(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.store_manage_own_order_logistics(uuid, text) TO authenticated;

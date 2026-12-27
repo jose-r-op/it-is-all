@@ -289,13 +289,75 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
         <div class="space-y-3">
           @for (ord of admin.orders(); track ord.id) {
             <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
-              <div>
-                <p class="font-mono text-xs font-bold text-white">{{ ord.order_code }} · {{ ord.customer_name }}</p>
+              <div class="space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="font-mono text-xs font-bold text-white">{{ ord.order_code }} · {{ ord.customer_name }}</p>
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded border"
+                    [class]="ord.logistics_mode === 'LOGISTICA_TIENDA' ? 'border-purple-400/40 text-purple-300 bg-purple-500/10' : 'border-sky-400/40 text-sky-300 bg-sky-500/10'"
+                  >
+                    {{ ord.logistics_mode === 'LOGISTICA_TIENDA' ? 'Logística particular (Tu tienda)' : 'Logística plataforma' }}
+                  </span>
+                </div>
                 <p class="text-xs text-zinc-400">{{ ord.city }} · {{ ord.customer_phone }}</p>
+                <p class="text-[11px] font-mono text-zinc-400">
+                  Neto tienda: <span class="text-white">{{ (ord.net_to_store_cents / 100) | price }}</span>
+                  · Envío cliente: {{ (ord.shipping_fee_cents / 100) | price }}
+                  · Estado: <span class="text-white">{{ ord.status }}</span>
+                </p>
               </div>
-              <div class="text-right font-mono text-xs">
-                <p class="text-white">Neto tienda: {{ (ord.net_to_store_cents / 100) | price }}</p>
-                <p class="text-zinc-400">Envío cliente: {{ (ord.shipping_fee_cents / 100) | price }} · Estado: {{ ord.status }}</p>
+
+              <div class="flex flex-wrap items-center gap-2">
+                @if (ord.logistics_mode === 'LOGISTICA_TIENDA') {
+                  @if (ord.status === 'PENDIENTE') {
+                    <button
+                      type="button"
+                      [disabled]="admin.saving()"
+                      (click)="admin.manageOwnLogisticsOrder(ord.id, 'CONFIRMADO')"
+                      class="px-3 py-1.5 text-[11px] font-mono font-bold uppercase rounded bg-white text-black hover:bg-zinc-200 transition"
+                    >
+                      Confirmar Venta
+                    </button>
+                    <button
+                      type="button"
+                      [disabled]="admin.saving()"
+                      (click)="admin.manageOwnLogisticsOrder(ord.id, 'CANCELADO')"
+                      class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-crimson/40 text-crimson bg-crimson/10 hover:bg-crimson/20 transition"
+                    >
+                      Cancelar
+                    </button>
+                  } @else if (ord.status === 'CONFIRMADO') {
+                    <button
+                      type="button"
+                      [disabled]="admin.saving()"
+                      (click)="admin.manageOwnLogisticsOrder(ord.id, 'EN_RUTA')"
+                      class="px-3 py-1.5 text-[11px] font-mono font-bold uppercase rounded bg-purple-400 text-black hover:bg-purple-300 transition"
+                    >
+                      Despachar (En Ruta)
+                    </button>
+                    <button
+                      type="button"
+                      [disabled]="admin.saving()"
+                      (click)="admin.manageOwnLogisticsOrder(ord.id, 'ENTREGADO')"
+                      class="px-3 py-1.5 text-[11px] font-mono font-bold uppercase rounded bg-emerald-400 text-black hover:bg-emerald-300 transition"
+                    >
+                      Marcar Entregado
+                    </button>
+                  } @else if (ord.status === 'EN_RUTA') {
+                    <button
+                      type="button"
+                      [disabled]="admin.saving()"
+                      (click)="admin.manageOwnLogisticsOrder(ord.id, 'ENTREGADO')"
+                      class="px-3 py-1.5 text-[11px] font-mono font-bold uppercase rounded bg-emerald-400 text-black hover:bg-emerald-300 transition"
+                    >
+                      Marcar Entregado
+                    </button>
+                  } @else {
+                    <span class="text-[11px] font-mono text-zinc-400 uppercase">{{ ord.status }}</span>
+                  }
+                } @else {
+                  <span class="text-[11px] font-mono text-zinc-500">Gestionado por plataforma</span>
+                }
               </div>
             </div>
           } @empty {

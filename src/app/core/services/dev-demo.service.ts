@@ -18,6 +18,7 @@ const DEMO_STORES: StoreProfile[] = [
     commissionBps: 1000,
     shippingFeeCents: 1200000,
     settlementCycle: 'weekly',
+    logisticsMode: 'LOGISTICA_PROPIA',
     isActive: true
   },
   {
@@ -32,6 +33,7 @@ const DEMO_STORES: StoreProfile[] = [
     commissionBps: 1200,
     shippingFeeCents: 1200000,
     settlementCycle: 'biweekly',
+    logisticsMode: 'LOGISTICA_TIENDA',
     isActive: true
   },
   {
@@ -46,6 +48,7 @@ const DEMO_STORES: StoreProfile[] = [
     commissionBps: 800,
     shippingFeeCents: 1500000,
     settlementCycle: 'direct',
+    logisticsMode: 'LOGISTICA_PROPIA',
     isActive: true
   }
 ];
@@ -117,8 +120,26 @@ export class DevDemoService {
       shipping_fee_cents: 1200000,
       net_to_store_cents: 23850000,
       status: 'PENDIENTE',
+      logistics_mode: 'LOGISTICA_PROPIA',
       settlement_id: null,
       created_at: '2026-12-24T18:00:00Z'
+    },
+    {
+      id: 'ord-demo-3',
+      order_code: 'ORD-261225-P7Q8R9',
+      store_id: 'demo-store-1',
+      customer_name: 'Sofía Ramírez',
+      customer_phone: '3159998877',
+      shipping_address: 'Calle 33 # 65-12',
+      city: 'Medellín',
+      subtotal_cents: 26500000,
+      commission_cents: 2650000,
+      shipping_fee_cents: 0,
+      net_to_store_cents: 23850000,
+      status: 'PENDIENTE',
+      logistics_mode: 'LOGISTICA_TIENDA',
+      settlement_id: null,
+      created_at: '2026-12-25T16:30:00Z'
     },
     {
       id: 'ord-demo-2',
@@ -133,6 +154,7 @@ export class DevDemoService {
       shipping_fee_cents: 1200000,
       net_to_store_cents: 16280000,
       status: 'ENTREGADO',
+      logistics_mode: 'LOGISTICA_TIENDA',
       settlement_id: 'set-demo-1',
       created_at: '2026-12-22T15:00:00Z'
     }
@@ -177,6 +199,7 @@ export class DevDemoService {
         shipping_fee_cents: o.shipping_fee_cents,
         net_to_store_cents: o.net_to_store_cents,
         status: o.status,
+        logistics_mode: o.logistics_mode,
         created_at: o.created_at
       }));
   }

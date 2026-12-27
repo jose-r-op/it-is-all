@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, HostListener, OnInit, computed, eff
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
+  LogisticsMode,
   OrderStatus,
   SettlementCycle,
   StoreAccentPreset,
@@ -14,6 +15,7 @@ import { SuperAdminService } from '../../core/services/super-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
 
 type SuperTab = 'stores' | 'orders' | 'settlements';
+type OrderFilter = 'all' | 'pending' | 'own_logistics' | 'store_logistics' | 'delivered';
 
 interface AccentOption {
   value: StoreAccentPreset;
@@ -51,7 +53,25 @@ const OPERATIVE_CHECKLIST = [
           <p class="text-[11px] font-mono uppercase tracking-widest text-zinc-400">Operador Central &amp; Logística</p>
           <h1 class="text-2xl font-display font-bold text-white">SuperAdmin</h1>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 relative">
+          <button
+            type="button"
+            (click)="toggleNotifications()"
+            class="relative inline-flex items-center gap-2 px-3 py-1.5 text-xs font-mono rounded border transition"
+            [class]="totalPendingAlerts() > 0 ? 'border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20' : 'border-dark-border bg-dark-card text-zinc-300 hover:border-white/30'"
+            [attr.aria-expanded]="notificationsOpen()"
+            aria-label="Abrir centro de pendientes"
+          >
+            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+            </svg>
+            <span>Pendientes</span>
+            @if (totalPendingAlerts() > 0) {
+              <span class="flex h-4 min-w-4 items-center justify-center rounded-full bg-crimson px-1 text-[10px] font-bold text-white">
+                {{ totalPendingAlerts() }}
+              </span>
+            }
+          </button>
           <a routerLink="/" class="text-xs font-mono text-zinc-400 hover:text-white transition">Marketplace</a>
           <button
             type="button"
@@ -60,6 +80,128 @@ const OPERATIVE_CHECKLIST = [
           >
             Salir
           </button>
+
+          <!-- Menú Didáctico de Notificaciones Pendientes -->
+          @if (notificationsOpen()) {
+            <div
+              class="fixed inset-0 z-30"
+              (click)="notificationsOpen.set(false)"
+              aria-hidden="true"
+            ></div>
+            <div
+              class="absolute right-0 top-11 z-40 w-[min(92vw,26rem)] rounded-xl border border-white/15 bg-[#111114] p-4 shadow-2xl space-y-3"
+              role="region"
+              aria-label="Centro de notificaciones pendientes"
+            >
+              <div class="flex items-center justify-between border-b border-dark-border pb-2.5">
+                <div>
+                  <p class="text-xs font-mono font-bold uppercase tracking-wider text-white">Centro de Pendientes</p>
+                  <p class="text-[11px] text-zinc-400">Qué requiere tu atención ahora mismo</p>
+                </div>
+                <button
+                  type="button"
+                  (click)="notificationsOpen.set(false)"
+                  aria-label="Cerrar pendientes"
+                  class="rounded px-2 py-0.5 text-xs font-mono text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
+
+              @if (totalPendingAlerts() === 0) {
+                <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+                  ✓ Todo al día. No hay ventas sin confirmar, envíos pendientes ni liquidaciones atrasadas.
+                </div>
+              } @else {
+                <div class="space-y-2.5">
+                  @if (pendingSalesCount() > 0) {
+                    <div class="rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-mono font-bold text-amber-200">
+                          1. Ventas por confirmar ({{ pendingSalesCount() }})
+                        </p>
+                        <button
+                          type="button"
+                          (click)="goToPendingAction('orders', 'pending')"
+                          class="px-2.5 py-1 rounded bg-white text-black text-[10px] font-mono font-bold uppercase hover:bg-zinc-200 transition"
+                        >
+                          Revisar
+                        </button>
+                      </div>
+                      <p class="text-[11px] text-zinc-300 leading-snug">
+                        Pedidos recibidos por WhatsApp que esperan tu confirmación para apartar y descontar el inventario automáticamente.
+                      </p>
+                    </div>
+                  }
+
+                  @if (ownLogisticsActiveCount() > 0) {
+                    <div class="rounded-lg border border-sky-400/30 bg-sky-500/10 p-3 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-mono font-bold text-sky-200">
+                          2. Envíos con tu logística ({{ ownLogisticsActiveCount() }})
+                        </p>
+                        <button
+                          type="button"
+                          (click)="goToPendingAction('orders', 'own_logistics')"
+                          class="px-2.5 py-1 rounded bg-white text-black text-[10px] font-mono font-bold uppercase hover:bg-zinc-200 transition"
+                        >
+                          Gestionar
+                        </button>
+                      </div>
+                      <p class="text-[11px] text-zinc-300 leading-snug">
+                        Ventas confirmadas que debes recoger en tienda o despachar con tu mensajería hasta marcarlas como entregadas.
+                      </p>
+                    </div>
+                  }
+
+                  @if (storeLogisticsActiveCount() > 0) {
+                    <div class="rounded-lg border border-purple-400/30 bg-purple-500/10 p-3 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-mono font-bold text-purple-200">
+                          3. Logística particular de tiendas ({{ storeLogisticsActiveCount() }})
+                        </p>
+                        <button
+                          type="button"
+                          (click)="goToPendingAction('orders', 'store_logistics')"
+                          class="px-2.5 py-1 rounded border border-white/20 bg-dark-card text-white text-[10px] font-mono uppercase hover:border-white/50 transition"
+                        >
+                          Seguimiento
+                        </button>
+                      </div>
+                      <p class="text-[11px] text-zinc-300 leading-snug">
+                        Pedidos en curso donde cada tienda realiza su propio envío particular; aquí solo haces seguimiento.
+                      </p>
+                    </div>
+                  }
+
+                  @if (unsettledDeliveredCount() > 0 || pendingSettlementsCount() > 0) {
+                    <div class="rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-3 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="text-xs font-mono font-bold text-emerald-200">
+                          4. Liquidaciones pendientes ({{ unsettledDeliveredCount() + pendingSettlementsCount() }})
+                        </p>
+                        <button
+                          type="button"
+                          (click)="goToPendingAction('settlements')"
+                          class="px-2.5 py-1 rounded bg-emerald-400 text-black text-[10px] font-mono font-bold uppercase hover:bg-emerald-300 transition"
+                        >
+                          Ir a cortes
+                        </button>
+                      </div>
+                      <p class="text-[11px] text-zinc-300 leading-snug">
+                        @if (unsettledDeliveredCount() > 0) {
+                          <span>{{ unsettledDeliveredCount() }} entrega(s) lista(s) para generar lote de corte. </span>
+                        }
+                        @if (pendingSettlementsCount() > 0) {
+                          <span>{{ pendingSettlementsCount() }} lote(s) pendiente(s) por transferir a la tienda.</span>
+                        }
+                      </p>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
         </div>
       </header>
 
@@ -123,6 +265,12 @@ const OPERATIVE_CHECKLIST = [
                   <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-dark-surface text-zinc-300">{{ st.styleTag }}</span>
                   <span
                     class="text-[10px] font-mono px-2 py-0.5 rounded border"
+                    [class]="st.logisticsMode === 'LOGISTICA_TIENDA' ? 'border-purple-400/40 text-purple-300 bg-purple-500/10' : 'border-sky-400/40 text-sky-300 bg-sky-500/10'"
+                  >
+                    {{ logisticsLabel(st.logisticsMode) }}
+                  </span>
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded border"
                     [class]="st.isActive ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-zinc-700 text-zinc-400 bg-dark-surface'"
                   >
                     {{ st.isActive ? 'Activa' : 'Inactiva (prendas ocultas)' }}
@@ -176,13 +324,65 @@ const OPERATIVE_CHECKLIST = [
           }
         </div>
       } @else if (activeTab() === 'orders') {
+        <!-- Filtros rápidos didácticos -->
+        <div class="flex flex-wrap gap-2 mb-4">
+          <button
+            type="button"
+            (click)="orderFilter.set('all')"
+            class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+            [class]="orderFilter() === 'all' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Todos ({{ superAdmin.orders().length }})
+          </button>
+          <button
+            type="button"
+            (click)="orderFilter.set('pending')"
+            class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+            [class]="orderFilter() === 'pending' ? 'bg-amber-400 text-black border-amber-400 font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Por confirmar ({{ pendingSalesCount() }})
+          </button>
+          <button
+            type="button"
+            (click)="orderFilter.set('own_logistics')"
+            class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+            [class]="orderFilter() === 'own_logistics' ? 'bg-sky-400 text-black border-sky-400 font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Logística propia ({{ ownLogisticsCount() }})
+          </button>
+          <button
+            type="button"
+            (click)="orderFilter.set('store_logistics')"
+            class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+            [class]="orderFilter() === 'store_logistics' ? 'bg-purple-400 text-black border-purple-400 font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Despacha la tienda ({{ storeLogisticsCount() }})
+          </button>
+          <button
+            type="button"
+            (click)="orderFilter.set('delivered')"
+            class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
+            [class]="orderFilter() === 'delivered' ? 'bg-emerald-400 text-black border-emerald-400 font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Entregados
+          </button>
+        </div>
+
         <div class="space-y-3">
-          @for (ord of superAdmin.orders(); track ord.id) {
+          @for (ord of filteredOrders(); track ord.id) {
             <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
               <div class="space-y-1">
-                <p class="font-mono text-xs font-bold text-white">
-                  {{ ord.order_code }} · {{ storeNameMap()[ord.store_id] || 'Tienda' }}
-                </p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="font-mono text-xs font-bold text-white">
+                    {{ ord.order_code }} · {{ storeNameMap()[ord.store_id] || 'Tienda' }}
+                  </p>
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded border"
+                    [class]="(ord.logistics_mode || 'LOGISTICA_PROPIA') === 'LOGISTICA_TIENDA' ? 'border-purple-400/40 text-purple-300 bg-purple-500/10' : 'border-sky-400/40 text-sky-300 bg-sky-500/10'"
+                  >
+                    {{ logisticsLabel(ord.logistics_mode || 'LOGISTICA_PROPIA') }}
+                  </span>
+                </div>
                 <p class="text-xs text-zinc-400">
                   {{ ord.customer_name }} ({{ ord.customer_phone }}) — {{ ord.shipping_address }}, {{ ord.city }}
                 </p>
@@ -192,14 +392,25 @@ const OPERATIVE_CHECKLIST = [
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
+                <select
+                  [value]="ord.logistics_mode || 'LOGISTICA_PROPIA'"
+                  (change)="onLogisticsModeChange(ord.id, $any($event.target).value)"
+                  aria-label="Responsable logístico"
+                  class="rounded bg-dark-surface border border-dark-border px-2 py-1.5 text-[11px] font-mono text-zinc-200"
+                >
+                  <option value="LOGISTICA_PROPIA">Envío: Plataforma</option>
+                  <option value="LOGISTICA_TIENDA">Envío: La Tienda</option>
+                </select>
+
                 @if (ord.status === 'PENDIENTE') {
                   <button
                     type="button"
                     [disabled]="superAdmin.busy()"
                     (click)="superAdmin.confirmOrderAtomic(ord.id)"
+                    title="Confirma la venta y descuenta el inventario automáticamente"
                     class="px-3 py-1.5 text-[11px] font-mono font-bold uppercase rounded bg-white text-black hover:bg-zinc-200 transition"
                   >
-                    Confirmar Stock (RPC)
+                    Confirmar Venta
                   </button>
                 } @else {
                   <select
@@ -219,7 +430,7 @@ const OPERATIVE_CHECKLIST = [
             </div>
           } @empty {
             <div class="rounded-lg border border-dashed border-dark-border p-10 text-center text-xs font-mono text-zinc-500">
-              No hay pedidos registrados.
+              No hay pedidos en este filtro.
             </div>
           }
         </div>
@@ -501,6 +712,31 @@ const OPERATIVE_CHECKLIST = [
                   </div>
                 </div>
 
+                <!-- Responsable logístico por defecto -->
+                <div class="space-y-2 pt-1">
+                  <p class="text-[11px] font-mono text-zinc-300">¿Quién realiza el envío de esta tienda?</p>
+                  <div class="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      (click)="selectLogisticsMode('LOGISTICA_PROPIA')"
+                      class="rounded-lg border p-3 text-left transition"
+                      [class]="logisticsMode === 'LOGISTICA_PROPIA' ? 'border-sky-400 bg-sky-500/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                    >
+                      <p class="text-xs font-mono font-bold text-white">Logística Propia (Plataforma)</p>
+                      <p class="mt-0.5 text-[11px] text-zinc-400">Tú recoges en la tienda y haces la entrega al cliente.</p>
+                    </button>
+                    <button
+                      type="button"
+                      (click)="selectLogisticsMode('LOGISTICA_TIENDA')"
+                      class="rounded-lg border p-3 text-left transition"
+                      [class]="logisticsMode === 'LOGISTICA_TIENDA' ? 'border-purple-400 bg-purple-500/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                    >
+                      <p class="text-xs font-mono font-bold text-white">Logística Particular (La Tienda)</p>
+                      <p class="mt-0.5 text-[11px] text-zinc-400">La tienda gestiona sus ventas y envíos por cuenta propia desde su panel.</p>
+                    </button>
+                  </div>
+                </div>
+
                 <!-- Resumen operativo -->
                 <details class="rounded-lg border border-dark-border bg-dark-surface p-3">
                   <summary class="cursor-pointer text-xs font-mono text-zinc-300 select-none">
@@ -572,6 +808,8 @@ export class SuperAdminComponent implements OnInit {
   readonly operativeChecklist = OPERATIVE_CHECKLIST;
 
   readonly activeTab = signal<SuperTab>('stores');
+  readonly orderFilter = signal<OrderFilter>('all');
+  readonly notificationsOpen = signal(false);
   readonly modalOpen = signal(false);
   readonly editingStoreId = signal<string | null>(null);
   readonly formDirty = signal(false);
@@ -586,6 +824,7 @@ export class SuperAdminComponent implements OnInit {
   commissionPct = 10;
   shippingFeeCop = 12000;
   settlementCycle: SettlementCycle = 'weekly';
+  logisticsMode: LogisticsMode = 'LOGISTICA_PROPIA';
   storeIsActive = true;
 
   settlementStoreId = '';
@@ -596,6 +835,67 @@ export class SuperAdminComponent implements OnInit {
     const map: Record<string, string> = {};
     for (const s of this.superAdmin.stores()) map[s.id] = s.name;
     return map;
+  });
+
+  readonly pendingSalesCount = computed(
+    () => this.superAdmin.orders().filter((o) => o.status === 'PENDIENTE').length
+  );
+  readonly ownLogisticsActiveCount = computed(
+    () =>
+      this.superAdmin
+        .orders()
+        .filter(
+          (o) =>
+            (o.logistics_mode || 'LOGISTICA_PROPIA') === 'LOGISTICA_PROPIA' &&
+            (o.status === 'CONFIRMADO' || o.status === 'RECOGIDO_EN_TIENDA' || o.status === 'EN_RUTA')
+        ).length
+  );
+  readonly storeLogisticsActiveCount = computed(
+    () =>
+      this.superAdmin
+        .orders()
+        .filter(
+          (o) =>
+            o.logistics_mode === 'LOGISTICA_TIENDA' &&
+            (o.status === 'CONFIRMADO' || o.status === 'EN_RUTA')
+        ).length
+  );
+  readonly ownLogisticsCount = computed(
+    () =>
+      this.superAdmin
+        .orders()
+        .filter((o) => (o.logistics_mode || 'LOGISTICA_PROPIA') === 'LOGISTICA_PROPIA').length
+  );
+  readonly storeLogisticsCount = computed(
+    () => this.superAdmin.orders().filter((o) => o.logistics_mode === 'LOGISTICA_TIENDA').length
+  );
+  readonly unsettledDeliveredCount = computed(
+    () =>
+      this.superAdmin
+        .orders()
+        .filter((o) => o.status === 'ENTREGADO' && !o.settlement_id).length
+  );
+  readonly pendingSettlementsCount = computed(
+    () => this.superAdmin.settlements().filter((s) => s.status === 'PENDIENTE').length
+  );
+  readonly totalPendingAlerts = computed(
+    () =>
+      this.pendingSalesCount() +
+      this.ownLogisticsActiveCount() +
+      this.storeLogisticsActiveCount() +
+      this.unsettledDeliveredCount() +
+      this.pendingSettlementsCount()
+  );
+
+  readonly filteredOrders = computed(() => {
+    const filter = this.orderFilter();
+    const list = this.superAdmin.orders();
+    if (filter === 'pending') return list.filter((o) => o.status === 'PENDIENTE');
+    if (filter === 'own_logistics')
+      return list.filter((o) => (o.logistics_mode || 'LOGISTICA_PROPIA') === 'LOGISTICA_PROPIA');
+    if (filter === 'store_logistics') return list.filter((o) => o.logistics_mode === 'LOGISTICA_TIENDA');
+    if (filter === 'delivered') return list.filter((o) => o.status === 'ENTREGADO');
+    return list;
   });
 
   constructor() {
@@ -615,7 +915,19 @@ export class SuperAdminComponent implements OnInit {
   onEscape(): void {
     if (this.modalOpen()) {
       this.requestCloseModal();
+    } else if (this.notificationsOpen()) {
+      this.notificationsOpen.set(false);
     }
+  }
+
+  toggleNotifications(): void {
+    this.notificationsOpen.update((v) => !v);
+  }
+
+  goToPendingAction(tab: SuperTab, filter?: OrderFilter): void {
+    this.activeTab.set(tab);
+    if (filter) this.orderFilter.set(filter);
+    this.notificationsOpen.set(false);
   }
 
   openCreateModal(): void {
@@ -629,6 +941,7 @@ export class SuperAdminComponent implements OnInit {
     this.commissionPct = 10;
     this.shippingFeeCop = 12000;
     this.settlementCycle = 'weekly';
+    this.logisticsMode = 'LOGISTICA_PROPIA';
     this.storeIsActive = true;
     this.formDirty.set(false);
     this.confirmCloseOpen.set(false);
@@ -646,6 +959,7 @@ export class SuperAdminComponent implements OnInit {
     this.commissionPct = store.commissionBps / 100;
     this.shippingFeeCop = Math.round(store.shippingFeeCents / 100);
     this.settlementCycle = store.settlementCycle;
+    this.logisticsMode = store.logisticsMode ?? 'LOGISTICA_PROPIA';
     this.storeIsActive = store.isActive;
     this.formDirty.set(false);
     this.confirmCloseOpen.set(false);
@@ -659,6 +973,15 @@ export class SuperAdminComponent implements OnInit {
   selectAccent(preset: StoreAccentPreset): void {
     this.accentPreset = preset;
     this.markDirty();
+  }
+
+  selectLogisticsMode(mode: LogisticsMode): void {
+    this.logisticsMode = mode;
+    this.markDirty();
+  }
+
+  logisticsLabel(mode: LogisticsMode): string {
+    return mode === 'LOGISTICA_TIENDA' ? 'Logística tienda' : 'Logística propia';
   }
 
   setCommissionPreset(pct: number): void {
@@ -707,6 +1030,7 @@ export class SuperAdminComponent implements OnInit {
       commissionPct: this.commissionPct,
       shippingFeeCop: this.shippingFeeCop,
       settlementCycle: this.settlementCycle,
+      logisticsMode: this.logisticsMode,
       isActive: this.storeIsActive
     };
 
@@ -724,6 +1048,10 @@ export class SuperAdminComponent implements OnInit {
 
   onStatusChange(orderId: string, status: OrderStatus): void {
     void this.superAdmin.updateOrderStatus(orderId, status);
+  }
+
+  onLogisticsModeChange(orderId: string, mode: LogisticsMode): void {
+    void this.superAdmin.updateOrderLogisticsMode(orderId, mode);
   }
 
   async submitSettlement(): Promise<void> {

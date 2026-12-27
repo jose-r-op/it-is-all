@@ -27,6 +27,8 @@ export type OrderStatus =
 
 export type SettlementCycle = 'direct' | 'weekly' | 'biweekly';
 
+export type LogisticsMode = 'LOGISTICA_PROPIA' | 'LOGISTICA_TIENDA';
+
 export interface StoreRow {
   id: string;
   slug: string;
@@ -39,6 +41,7 @@ export interface StoreRow {
   commission_bps: number;
   shipping_fee_cents: number;
   settlement_cycle: SettlementCycle;
+  logistics_mode?: LogisticsMode;
   is_active: boolean;
   created_at: string;
 }
@@ -55,6 +58,7 @@ export interface StoreProfile {
   commissionBps: number;
   shippingFeeCents: number;
   settlementCycle: SettlementCycle;
+  logisticsMode: LogisticsMode;
   isActive: boolean;
 }
 
@@ -95,6 +99,7 @@ export function mapStoreRow(row: StoreRow): StoreProfile {
     commissionBps: Number(row.commission_bps ?? 1000),
     shippingFeeCents: Number(row.shipping_fee_cents ?? 0),
     settlementCycle: row.settlement_cycle ?? 'weekly',
+    logisticsMode: row.logistics_mode === 'LOGISTICA_TIENDA' ? 'LOGISTICA_TIENDA' : 'LOGISTICA_PROPIA',
     isActive: row.is_active !== false
   };
 }

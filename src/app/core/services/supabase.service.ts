@@ -16,7 +16,7 @@ import { DevDemoService } from './dev-demo.service';
 
 const PRODUCT_COLUMNS = 'id, name, description, price, category, sizes, image_url, available, featured, created_at';
 const STORE_COLUMNS =
-  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, is_active, created_at';
+  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const MT_PRODUCT_COLUMNS =
   'id, store_id, category, name, description, price_cents, stock, attributes, is_active, featured, created_at';
 const MEDIA_COLUMNS = 'id, product_id, media_type, thumb_url, detail_url, duration_ms, sort_order';
@@ -217,6 +217,7 @@ export class SupabaseService {
           shipping_fee_cents: shippingFeeCents,
           net_to_store_cents: netCents,
           status: 'PENDIENTE',
+          logistics_mode: store.logisticsMode,
           settlement_id: null,
           created_at: new Date().toISOString()
         },
