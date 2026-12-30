@@ -47,6 +47,7 @@ export interface SuperSettlementRow {
 
 export interface CreateStoreInput {
   name: string;
+  badgeLabel?: string;
   description?: string;
   styleTag: StoreStyleTag;
   accentPreset: StoreAccentPreset;
@@ -60,7 +61,7 @@ export interface CreateStoreInput {
 }
 
 const STORE_COLUMNS =
-  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
+  'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const ORDER_COLUMNS =
   'id, order_code, store_id, customer_name, customer_phone, shipping_address, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, logistics_mode, settlement_id, created_at';
 const SETTLEMENT_COLUMNS =
@@ -131,6 +132,7 @@ export class SuperAdminService {
         id: `demo-${Date.now()}`,
         slug: uniqueSlug,
         name: input.name.trim(),
+        badgeLabel: input.badgeLabel?.trim() || null,
         description: input.description?.trim() || null,
         styleTag: input.styleTag,
         accentPreset: input.accentPreset,
@@ -154,6 +156,7 @@ export class SuperAdminService {
       const { error } = await client.from('stores').insert({
         slug: cleanSlug,
         name: input.name.trim(),
+        badge_label: input.badgeLabel?.trim() || null,
         description: input.description?.trim() || null,
         style_tag: input.styleTag,
         accent_preset: input.accentPreset,
@@ -187,6 +190,7 @@ export class SuperAdminService {
             ? {
                 ...s,
                 name: input.name.trim(),
+                badgeLabel: input.badgeLabel !== undefined ? input.badgeLabel.trim() || null : s.badgeLabel,
                 description: input.description?.trim() || null,
                 styleTag: input.styleTag,
                 accentPreset: input.accentPreset,
@@ -213,6 +217,7 @@ export class SuperAdminService {
         .from('stores')
         .update({
           name: input.name.trim(),
+          ...(input.badgeLabel !== undefined ? { badge_label: input.badgeLabel.trim() || null } : {}),
           description: input.description?.trim() || null,
           style_tag: input.styleTag,
           accent_preset: input.accentPreset,

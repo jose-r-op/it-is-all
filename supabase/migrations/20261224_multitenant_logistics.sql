@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS public.stores (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text UNIQUE NOT NULL,
   name text NOT NULL,
+  badge_label text,
   description text,
   style_tag text NOT NULL CHECK (
     style_tag IN ('URBANO', 'FORMAL / TRABAJO', 'PERFUMERÍA', 'RELOJERÍA', 'ACCESORIOS', 'DARK / GÓTICO')
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.stores (
 );
 
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS description text;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS badge_label text;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA';
 DO $$
 BEGIN
@@ -86,11 +88,27 @@ CREATE TABLE IF NOT EXISTS public.mt_products (
   description text,
   price_cents bigint NOT NULL CHECK (price_cents > 0),
   stock integer NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  stock_type text NOT NULL DEFAULT 'EN_SITIO' CHECK (stock_type IN ('EN_SITIO', 'BAJO_PEDIDO')),
+  delivery_time text,
   attributes jsonb NOT NULL DEFAULT '{}'::jsonb,
   is_active boolean NOT NULL DEFAULT true,
   featured boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.mt_products ADD COLUMN IF NOT EXISTS stock_type text NOT NULL DEFAULT 'EN_SITIO';
+ALTER TABLE public.mt_products ADD COLUMN IF NOT EXISTS delivery_time text;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'mt_products_stock_type_check'
+      AND conrelid = 'public.mt_products'::regclass
+  ) THEN
+    ALTER TABLE public.mt_products
+      ADD CONSTRAINT mt_products_stock_type_check CHECK (stock_type IN ('EN_SITIO', 'BAJO_PEDIDO'));
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_mt_products_store_active
   ON public.mt_products (store_id, is_active, created_at DESC);
@@ -438,6 +456,7 @@ DECLARE
   v_logistics text;
   v_item record;
   v_stock integer;
+  v_stock_type text;
 BEGIN
   IF (SELECT public.auth_role()) <> 'super_admin' THEN
     RAISE EXCEPTION 'Solo super_admin puede confirmar pedidos';
@@ -459,7 +478,7 @@ BEGIN
     GROUP BY oi.product_id
     ORDER BY oi.product_id ASC
   LOOP
-    SELECT p.stock INTO v_stock
+    SELECT p.stock, p.stock_type INTO v_stock, v_stock_type
     FROM public.mt_products p
     WHERE p.id = v_item.product_id
     FOR UPDATE;
@@ -467,13 +486,15 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Producto % no encontrado', v_item.product_id;
     END IF;
-    IF v_stock < v_item.total_qty THEN
-      RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
-    END IF;
+    IF COALESCE(v_stock_type, 'EN_SITIO') = 'EN_SITIO' THEN
+      IF v_stock < v_item.total_qty THEN
+        RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
+      END IF;
 
-    UPDATE public.mt_products
-    SET stock = stock - v_item.total_qty
-    WHERE id = v_item.product_id;
+      UPDATE public.mt_products
+      SET stock = stock - v_item.total_qty
+      WHERE id = v_item.product_id;
+    END IF;
   END LOOP;
 
   UPDATE public.orders SET status = 'CONFIRMADO' WHERE id = p_order_id;
@@ -553,7 +574,7 @@ BEGIN
     GROUP BY (elem ->> 'product_id')::uuid
     ORDER BY (elem ->> 'product_id')::uuid ASC
   LOOP
-    SELECT id, price_cents, stock, is_active
+    SELECT id, price_cents, stock, stock_type, is_active
     INTO v_product
     FROM public.mt_products
     WHERE id = v_item.product_id AND store_id = p_store_id;
@@ -561,7 +582,7 @@ BEGIN
     IF NOT FOUND OR NOT v_product.is_active THEN
       RAISE EXCEPTION 'Producto no disponible en esta tienda';
     END IF;
-    IF v_product.stock < v_item.total_qty THEN
+    IF COALESCE(v_product.stock_type, 'EN_SITIO') = 'EN_SITIO' AND v_product.stock < v_item.total_qty THEN
       RAISE EXCEPTION 'Stock insuficiente para producto %', v_product.id;
     END IF;
 
@@ -744,7 +765,8 @@ BEGIN
 
       UPDATE public.mt_products
       SET stock = stock + v_item.total_qty
-      WHERE id = v_item.product_id;
+      WHERE id = v_item.product_id
+        AND COALESCE(stock_type, 'EN_SITIO') = 'EN_SITIO';
     END LOOP;
   END IF;
 
@@ -872,7 +894,9 @@ BEGIN
   ELSE
     UPDATE public.mt_products
     SET is_active = true
-    WHERE store_id = p_store_id AND stock > 0 AND is_active = false;
+    WHERE store_id = p_store_id
+      AND (COALESCE(stock_type, 'EN_SITIO') = 'BAJO_PEDIDO' OR stock > 0)
+      AND is_active = false;
     GET DIAGNOSTICS v_affected = ROW_COUNT;
   END IF;
 
@@ -931,6 +955,7 @@ DECLARE
   v_order record;
   v_item record;
   v_stock integer;
+  v_stock_type text;
 BEGIN
   IF (SELECT public.auth_role()) <> 'store_admin' THEN
     RAISE EXCEPTION 'Solo el administrador de la tienda puede usar esta acción';
@@ -967,11 +992,16 @@ BEGIN
       GROUP BY oi.product_id
       ORDER BY oi.product_id ASC
     LOOP
-      SELECT p.stock INTO v_stock FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
-      IF NOT FOUND OR v_stock < v_item.total_qty THEN
-        RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
+      SELECT p.stock, p.stock_type INTO v_stock, v_stock_type FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Producto % no encontrado', v_item.product_id;
       END IF;
-      UPDATE public.mt_products SET stock = stock - v_item.total_qty WHERE id = v_item.product_id;
+      IF COALESCE(v_stock_type, 'EN_SITIO') = 'EN_SITIO' THEN
+        IF v_stock < v_item.total_qty THEN
+          RAISE EXCEPTION 'Stock insuficiente para producto %', v_item.product_id;
+        END IF;
+        UPDATE public.mt_products SET stock = stock - v_item.total_qty WHERE id = v_item.product_id;
+      END IF;
     END LOOP;
 
     UPDATE public.orders SET status = 'CONFIRMADO' WHERE id = p_order_id;
@@ -995,7 +1025,10 @@ BEGIN
       ORDER BY oi.product_id ASC
     LOOP
       PERFORM 1 FROM public.mt_products p WHERE p.id = v_item.product_id FOR UPDATE;
-      UPDATE public.mt_products SET stock = stock + v_item.total_qty WHERE id = v_item.product_id;
+      UPDATE public.mt_products
+      SET stock = stock + v_item.total_qty
+      WHERE id = v_item.product_id
+        AND COALESCE(stock_type, 'EN_SITIO') = 'EN_SITIO';
     END LOOP;
   END IF;
 
@@ -1013,3 +1046,34 @@ $$;
 
 REVOKE ALL ON FUNCTION public.store_manage_own_order_logistics(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.store_manage_own_order_logistics(uuid, text) TO authenticated;
+
+-- ==========================================
+-- RPC PARA QUE CADA TIENDA PERSONALICE SOLO SU ETIQUETA VISIBLE (BADGE_LABEL)
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.store_update_own_badge_label(p_badge_label text)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_clean text := NULLIF(left(btrim(COALESCE(p_badge_label, '')), 32), '');
+BEGIN
+  IF (SELECT public.auth_role()) <> 'store_admin' THEN
+    RAISE EXCEPTION 'Solo el administrador de la tienda puede actualizar su etiqueta';
+  END IF;
+
+  UPDATE public.stores
+  SET badge_label = v_clean
+  WHERE id = (SELECT public.auth_store_id());
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Tienda no encontrada';
+  END IF;
+
+  RETURN v_clean;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.store_update_own_badge_label(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.store_update_own_badge_label(text) TO authenticated;

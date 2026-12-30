@@ -234,13 +234,24 @@ const OPERATIVE_CHECKLIST = [
         </div>
 
         @if (activeTab() === 'stores') {
-          <button
-            type="button"
-            (click)="openCreateModal()"
-            class="px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded bg-white text-black hover:bg-zinc-200 transition"
-          >
-            + Crear Tienda
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            @if (superAdmin.stores().length > 0) {
+              <a
+                [routerLink]="['/super-admin/mi-tienda']"
+                [queryParams]="{ storeId: superAdmin.stores()[0].id }"
+                class="px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded border border-white/25 bg-dark-card text-white hover:border-white/60 transition"
+              >
+                Mi Tienda (Catálogo)
+              </a>
+            }
+            <button
+              type="button"
+              (click)="openCreateModal()"
+              class="px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded bg-white text-black hover:bg-zinc-200 transition"
+            >
+              + Crear Tienda
+            </button>
+          </div>
         }
       </nav>
 
@@ -293,6 +304,13 @@ const OPERATIVE_CHECKLIST = [
                     Ver tienda
                   </a>
                 }
+                <a
+                  [routerLink]="['/super-admin/mi-tienda']"
+                  [queryParams]="{ storeId: st.id }"
+                  class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition"
+                >
+                  Catálogo
+                </a>
                 <button
                   type="button"
                   (click)="openEditModal(st)"
@@ -594,6 +612,18 @@ const OPERATIVE_CHECKLIST = [
                 </div>
 
                 <div>
+                  <label class="block text-[11px] font-mono text-zinc-300 mb-1">Etiqueta visible en tarjetas (Badge opcional)</label>
+                  <input
+                    name="storeBadgeLabel"
+                    maxlength="32"
+                    [(ngModel)]="storeBadgeLabel"
+                    (ngModelChange)="markDirty()"
+                    placeholder="Ej. NOCTURNE (si lo dejas vacío usa el nombre comercial)"
+                    class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
                   <label class="block text-[11px] font-mono text-zinc-300 mb-1">Contexto de la tienda (Opcional)</label>
                   <textarea
                     name="storeDescription"
@@ -816,6 +846,7 @@ export class SuperAdminComponent implements OnInit {
   readonly confirmCloseOpen = signal(false);
 
   storeName = '';
+  storeBadgeLabel = '';
   storeDescription = '';
   logoUrl = '';
   bannerUrl = '';
@@ -933,6 +964,7 @@ export class SuperAdminComponent implements OnInit {
   openCreateModal(): void {
     this.editingStoreId.set(null);
     this.storeName = '';
+    this.storeBadgeLabel = '';
     this.storeDescription = '';
     this.logoUrl = '';
     this.bannerUrl = '';
@@ -951,6 +983,7 @@ export class SuperAdminComponent implements OnInit {
   openEditModal(store: StoreProfile): void {
     this.editingStoreId.set(store.id);
     this.storeName = store.name;
+    this.storeBadgeLabel = store.badgeLabel ?? '';
     this.storeDescription = store.description ?? '';
     this.logoUrl = store.logoUrl ?? '';
     this.bannerUrl = store.bannerUrl ?? '';
@@ -1022,6 +1055,7 @@ export class SuperAdminComponent implements OnInit {
     if (!this.storeName.trim()) return;
     const payload = {
       name: this.storeName,
+      badgeLabel: this.storeBadgeLabel,
       description: this.storeDescription,
       logoUrl: this.logoUrl,
       bannerUrl: this.bannerUrl,

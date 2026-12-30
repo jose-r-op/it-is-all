@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Product } from '../../core/models/product.model';
+import { accentHexForPreset } from '../../core/models/store.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { CartService } from '../../core/services/cart.service';
 
@@ -63,16 +64,44 @@ import { CartService } from '../../core/services/cart.service';
 
       <!-- Contenido / Info -->
       <div class="flex flex-1 flex-col gap-2 p-4">
-        <div class="flex items-center justify-between gap-2">
-          <p class="text-[10px] font-mono tracking-widest text-[#ff2a4b] uppercase truncate">
-            // {{ p.category }}
-          </p>
-          @if (p.storeName) {
-            <span class="shrink-0 rounded bg-white/5 border border-white/10 px-1.5 py-0.5 text-[9px] font-mono uppercase text-neutral-300">
-              {{ p.storeName }}
-            </span>
-          }
-        </div>
+        @if (p.storeBadgeLabel || p.storeName) {
+          <div class="flex items-center justify-between gap-2">
+            @if (p.storeSlug) {
+              <a
+                [routerLink]="['/t', p.storeSlug]"
+                class="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-white transition hover:border-white/50 hover:bg-white/15"
+              >
+                <span
+                  class="h-2 w-2 rounded-full shrink-0"
+                  [style.backgroundColor]="storeAccentHex()"
+                  aria-hidden="true"
+                ></span>
+                <span class="truncate">{{ p.storeBadgeLabel || p.storeName }}</span>
+              </a>
+            } @else {
+              <span class="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-white">
+                <span
+                  class="h-2 w-2 rounded-full shrink-0"
+                  [style.backgroundColor]="storeAccentHex()"
+                  aria-hidden="true"
+                ></span>
+                <span class="truncate">{{ p.storeBadgeLabel || p.storeName }}</span>
+              </span>
+            }
+            @if (p.stockType === 'BAJO_PEDIDO') {
+              <span class="shrink-0 rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-mono uppercase text-amber-300">
+                Bajo pedido
+              </span>
+            } @else if (p.stockType === 'EN_SITIO') {
+              <span class="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-mono uppercase text-emerald-300">
+                En stock
+              </span>
+            }
+          </div>
+        }
+        <p class="text-[10px] font-mono tracking-widest text-[#ff2a4b] uppercase truncate">
+          // {{ p.category }}
+        </p>
         <h3 class="line-clamp-2 text-sm font-semibold text-white tracking-wide leading-snug">
           {{ p.name }}
         </h3>
@@ -140,6 +169,7 @@ export class ProductCardComponent {
 
   readonly product = input.required<Product>();
   readonly returnStore = input<string | null | undefined>(undefined);
+  readonly storeAccentHex = computed(() => accentHexForPreset(this.product().storeAccentPreset));
 
   readonly selectedSize = linkedSignal<Product, string | null>({
     source: this.product,

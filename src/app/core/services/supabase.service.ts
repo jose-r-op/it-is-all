@@ -16,9 +16,9 @@ import { DevDemoService } from './dev-demo.service';
 
 const PRODUCT_COLUMNS = 'id, name, description, price, category, sizes, image_url, available, featured, created_at';
 const STORE_COLUMNS =
-  'id, slug, name, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
+  'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const MT_PRODUCT_COLUMNS =
-  'id, store_id, category, name, description, price_cents, stock, attributes, is_active, featured, created_at';
+  'id, store_id, category, name, description, price_cents, stock, stock_type, delivery_time, attributes, is_active, featured, created_at';
 const MEDIA_COLUMNS = 'id, product_id, media_type, thumb_url, detail_url, duration_ms, sort_order';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -383,7 +383,9 @@ export class SupabaseService {
 
     if (!isSupabaseConfigured() || this.usingDemoData()) {
       if (this.demo.enabled) {
-        const mtMatch = this.demo.mtProducts().find((p) => p.id === cleanId && p.is_active && p.stock > 0);
+        const mtMatch = this.demo
+          .mtProducts()
+          .find((p) => p.id === cleanId && p.is_active && (p.stock_type === 'BAJO_PEDIDO' || p.stock > 0));
         if (mtMatch) {
           const store = this.demo.stores().find((s) => s.id === mtMatch.store_id && s.isActive);
           if (store) {
@@ -409,7 +411,7 @@ export class SupabaseService {
               .select(MT_PRODUCT_COLUMNS)
               .eq('id', cleanId)
               .eq('is_active', true)
-              .gt('stock', 0)
+              .or('stock_type.eq.BAJO_PEDIDO,stock.gt.0')
               .maybeSingle()
           ),
           6000
@@ -452,7 +454,7 @@ export class SupabaseService {
       .from('mt_products')
       .select(MT_PRODUCT_COLUMNS)
       .eq('is_active', true)
-      .gt('stock', 0)
+      .or('stock_type.eq.BAJO_PEDIDO,stock.gt.0')
       .order('featured', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(61);
@@ -514,6 +516,7 @@ export class SupabaseService {
     const firstImage = media.find((m) => m.mediaType === 'image');
     const attrs = r.attributes ?? {};
     const rawSizes = Array.isArray(attrs['sizes']) ? attrs['sizes'].map(String) : [];
+    const stockType = r.stock_type === 'BAJO_PEDIDO' ? 'BAJO_PEDIDO' : 'EN_SITIO';
 
     return {
       id: stableNumericIdFromUuid(r.id),
@@ -521,6 +524,8 @@ export class SupabaseService {
       storeId: r.store_id,
       storeSlug: store?.slug,
       storeName: store?.name,
+      storeBadgeLabel: store?.badgeLabel ?? store?.name,
+      storeAccentPreset: store?.accentPreset,
       storeShippingFeeCents: store?.shippingFeeCents,
       name: r.name,
       description: r.description,
@@ -528,11 +533,13 @@ export class SupabaseService {
       category: formatCategoryLabel(r.category),
       sizes: rawSizes.length ? rawSizes : [DEFAULT_SIZE],
       imageUrl: firstImage?.thumbUrl || firstImage?.detailUrl || '/assets/products/product-1.jpeg',
-      available: r.is_active && r.stock > 0,
+      available: r.is_active && (stockType === 'BAJO_PEDIDO' || r.stock > 0),
       featured: r.featured,
       badge: store ? store.styleTag : undefined,
-      tagline: this.buildAttributesTagline(attrs),
+      tagline: r.delivery_time || this.buildAttributesTagline(attrs),
       stock: r.stock,
+      stockType,
+      deliveryTime: r.delivery_time ?? undefined,
       attributes: attrs,
       media,
       createdAt: r.created_at
@@ -543,16 +550,19 @@ export class SupabaseService {
     if (!store) return [];
     return this.demo
       .mtProducts()
-      .filter((p) => p.store_id === store.id && p.is_active && p.stock > 0)
+      .filter((p) => p.store_id === store.id && p.is_active && (p.stock_type === 'BAJO_PEDIDO' || p.stock > 0))
       .map((r) => {
         const attrs = r.attributes ?? {};
         const rawSizes = Array.isArray(attrs['sizes']) ? attrs['sizes'].map(String) : [];
+        const stockType = r.stock_type === 'BAJO_PEDIDO' ? 'BAJO_PEDIDO' : 'EN_SITIO';
         return {
           id: stableNumericIdFromUuid(r.id),
           uuid: r.id,
           storeId: r.store_id,
           storeSlug: store.slug,
           storeName: store.name,
+          storeBadgeLabel: store.badgeLabel ?? store.name,
+          storeAccentPreset: store.accentPreset,
           storeShippingFeeCents: store.shippingFeeCents,
           name: r.name,
           description: r.description,
@@ -560,11 +570,13 @@ export class SupabaseService {
           category: formatCategoryLabel(r.category),
           sizes: rawSizes.length ? rawSizes : [DEFAULT_SIZE],
           imageUrl: r.imageUrl,
-          available: r.is_active && r.stock > 0,
+          available: r.is_active && (stockType === 'BAJO_PEDIDO' || r.stock > 0),
           featured: r.featured,
           badge: store.styleTag,
-          tagline: this.buildAttributesTagline(attrs),
+          tagline: r.delivery_time || this.buildAttributesTagline(attrs),
           stock: r.stock,
+          stockType,
+          deliveryTime: r.delivery_time ?? undefined,
           attributes: attrs,
           createdAt: r.created_at
         };
@@ -622,7 +634,7 @@ export class SupabaseService {
             .select(MT_PRODUCT_COLUMNS)
             .in('id', remoteUuids)
             .eq('is_active', true)
-            .gt('stock', 0);
+            .or('stock_type.eq.BAJO_PEDIDO,stock.gt.0');
 
           if (!mtErr && mtData?.length) {
             const rows = mtData as MultiProductRow[];

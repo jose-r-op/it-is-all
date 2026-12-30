@@ -29,10 +29,28 @@ export type SettlementCycle = 'direct' | 'weekly' | 'biweekly';
 
 export type LogisticsMode = 'LOGISTICA_PROPIA' | 'LOGISTICA_TIENDA';
 
+export type StockType = 'EN_SITIO' | 'BAJO_PEDIDO';
+
+export function accentHexForPreset(preset?: StoreAccentPreset | null): string {
+  switch (preset) {
+    case 'bone':
+      return '#f5f5f0';
+    case 'champagne':
+      return '#d4af37';
+    case 'steel_blue':
+      return '#60a5fa';
+    case 'dark_crimson':
+      return '#e11d48';
+    default:
+      return '#d4d4d8';
+  }
+}
+
 export interface StoreRow {
   id: string;
   slug: string;
   name: string;
+  badge_label?: string | null;
   description?: string | null;
   style_tag: StoreStyleTag;
   accent_preset: StoreAccentPreset;
@@ -50,6 +68,7 @@ export interface StoreProfile {
   id: string;
   slug: string;
   name: string;
+  badgeLabel: string | null;
   description: string | null;
   styleTag: StoreStyleTag;
   accentPreset: StoreAccentPreset;
@@ -80,6 +99,8 @@ export interface MultiProductRow {
   description: string | null;
   price_cents: number;
   stock: number;
+  stock_type?: StockType;
+  delivery_time?: string | null;
   attributes: Record<string, unknown> | null;
   is_active: boolean;
   featured: boolean;
@@ -91,6 +112,7 @@ export function mapStoreRow(row: StoreRow): StoreProfile {
     id: row.id,
     slug: row.slug,
     name: row.name,
+    badgeLabel: row.badge_label?.trim() || null,
     description: row.description ?? null,
     styleTag: row.style_tag,
     accentPreset: row.accent_preset,

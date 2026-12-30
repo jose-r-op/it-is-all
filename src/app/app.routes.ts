@@ -35,6 +35,12 @@ export const routes: Routes = [
       import('./features/super-admin/super-admin.component').then((m) => m.SuperAdminComponent)
   },
   {
+    path: 'super-admin/mi-tienda',
+    canActivate: [roleGuard(['super_admin'])],
+    loadComponent: () =>
+      import('./features/store-admin/store-admin.component').then((m) => m.StoreAdminComponent)
+  },
+  {
     path: '**',
     redirectTo: ''
   }

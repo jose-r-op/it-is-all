@@ -1,4 +1,4 @@
-import { ProductMediaItem } from './store.model';
+import { ProductMediaItem, StockType, StoreAccentPreset } from './store.model';
 
 /** Fila tal como existe en la tabla `public.products` de Supabase. */
 export interface ProductRow {
@@ -37,8 +37,12 @@ export interface Product {
   storeId?: string;
   storeSlug?: string;
   storeName?: string;
+  storeBadgeLabel?: string;
+  storeAccentPreset?: StoreAccentPreset;
   storeShippingFeeCents?: number;
   stock?: number;
+  stockType?: StockType;
+  deliveryTime?: string;
   attributes?: Record<string, unknown>;
   media?: ProductMediaItem[];
 }

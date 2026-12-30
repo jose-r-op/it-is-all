@@ -31,13 +31,9 @@ function normalize(text: string): string {
           <span class="text-3xl font-black leading-none" [style.color]="activeStore() ? 'var(--store-accent)' : '#ff2a4b'">.</span>
         </a>
 
-        <!-- Navegación central -->
-        <nav class="hidden items-center gap-7 text-xs font-mono tracking-widest text-neutral-400 md:flex uppercase" aria-label="Categorías">
-          <a href="#catalogo" class="transition hover:text-[#ff2a4b]">// DROP 2026</a>
-          @for (cat of quickCategories(); track cat) {
-            <a href="#catalogo" (click)="selectCategory(cat)" class="transition hover:text-white">{{ cat }}</a>
-          }
-          <a href="#manifiesto" class="transition hover:text-white">// MANIFIESTO</a>
+        <!-- Navegación central minimalista (solo Catálogo Personal) -->
+        <nav class="hidden items-center gap-6 text-xs font-mono tracking-widest text-neutral-300 md:flex uppercase" aria-label="Navegación principal">
+          <a href="#catalogo" class="transition hover:text-white">Catálogo Personal</a>
         </nav>
 
         <!-- Botón de Carrito y Acceso Admin -->
@@ -385,13 +381,22 @@ function normalize(text: string): string {
               <div>
                 <div class="flex flex-wrap items-center gap-2">
                   <p class="text-[11px] font-mono uppercase tracking-widest text-[#ff2a4b]">{{ detail.category }}</p>
-                  @if (detail.storeName) {
+                  @if (detail.storeBadgeLabel || detail.storeName) {
                     <a
                       [routerLink]="detail.storeSlug ? ['/t', detail.storeSlug] : ['/']"
-                      class="rounded bg-white/5 border border-white/15 px-2 py-0.5 text-[10px] font-mono uppercase text-neutral-300 hover:text-white"
+                      class="rounded bg-white/10 border border-white/25 px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase text-white hover:border-white/60"
                     >
-                      {{ detail.storeName }}
+                      {{ detail.storeBadgeLabel || detail.storeName }}
                     </a>
+                  }
+                  @if (detail.stockType === 'BAJO_PEDIDO') {
+                    <span class="rounded border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-mono uppercase text-amber-300">
+                      Bajo pedido
+                    </span>
+                  } @else if (detail.stockType === 'EN_SITIO') {
+                    <span class="rounded border border-emerald-400/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-mono uppercase text-emerald-300">
+                      En stock
+                    </span>
                   }
                 </div>
                 <h2 id="product-detail-title" class="mt-1 font-display text-2xl font-bold">{{ detail.name }}</h2>

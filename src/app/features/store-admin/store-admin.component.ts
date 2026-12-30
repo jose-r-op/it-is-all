@@ -1,14 +1,79 @@
-import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  viewChild
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { ProductCategory } from '../../core/models/store.model';
+import { ProductCategory, StockType, accentHexForPreset } from '../../core/models/store.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { DevDemoService } from '../../core/services/dev-demo.service';
 import { MediaCompressionService } from '../../core/services/media-compression.service';
-import { StoreAdminService } from '../../core/services/store-admin.service';
+import { CsvImportProductRow, StoreAdminService } from '../../core/services/store-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
 
 type AdminTab = 'catalog' | 'orders' | 'finance';
+
+const VALID_CATEGORIES: ReadonlySet<ProductCategory> = new Set([
+  'ropa',
+  'sneakers',
+  'lociones',
+  'relojes',
+  'gorras',
+  'gafas',
+  'accesorios'
+]);
+
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const cols: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cols.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
+}
+
+function parseCopPrice(raw: string): number {
+  const digits = raw.replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
+function normalizeCategory(raw: string): ProductCategory {
+  const clean = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (VALID_CATEGORIES.has(clean as ProductCategory)) return clean as ProductCategory;
+  if (clean.includes('tenis') || clean.includes('zapat')) return 'sneakers';
+  if (clean.includes('perfum') || clean.includes('locion')) return 'lociones';
+  if (clean.includes('reloj')) return 'relojes';
+  if (clean.includes('gorra')) return 'gorras';
+  if (clean.includes('gafa') || clean.includes('lente')) return 'gafas';
+  if (clean.includes('acces')) return 'accesorios';
+  return 'ropa';
+}
 
 @Component({
   selector: 'app-store-admin',
@@ -19,10 +84,22 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
     <section class="min-h-screen bg-dark-deep text-zinc-100 p-4 sm:p-6 max-w-6xl mx-auto">
       <header class="border-b border-dark-border pb-4 mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p class="text-[11px] font-mono uppercase tracking-widest text-zinc-400">Panel Aislado por Tienda (RLS)</p>
-          <h1 class="text-2xl font-display font-bold text-white">Admin de Tienda</h1>
+          <p class="text-[11px] font-mono uppercase tracking-widest text-zinc-400">
+            {{ admin.managedAsSuperAdmin() ? 'Gestión de Catálogo desde SuperAdmin' : 'Panel Aislado por Tienda (RLS)' }}
+          </p>
+          <h1 class="text-2xl font-display font-bold text-white">
+            {{ admin.storeProfile()?.name || 'Admin de Tienda' }}
+          </h1>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          @if (admin.managedAsSuperAdmin()) {
+            <a
+              routerLink="/super-admin"
+              class="px-3 py-1.5 text-xs font-mono rounded border border-white/20 bg-dark-card text-white hover:border-white/50 transition"
+            >
+              ← SuperAdmin
+            </a>
+          }
           <a routerLink="/" class="text-xs font-mono text-zinc-400 hover:text-white transition">Marketplace</a>
           <button
             type="button"
@@ -75,10 +152,70 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
       }
 
       @if (activeTab() === 'catalog') {
+        <!-- Personalización de Etiqueta Visible (solo texto del badge) -->
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
+          <div class="space-y-1">
+            <p class="text-xs font-mono uppercase tracking-wider text-white">Etiqueta visible de tu tienda en tarjetas</p>
+            <div class="flex items-center gap-2 text-[11px] text-zinc-400">
+              <span>Vista previa:</span>
+              <span class="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-white">
+                <span class="h-2 w-2 rounded-full" [style.backgroundColor]="storeAccentHex()"></span>
+                {{ badgeLabelInput.trim() || admin.storeProfile()?.name || 'MI TIENDA' }}
+              </span>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              name="badgeLabelInput"
+              maxlength="32"
+              [(ngModel)]="badgeLabelInput"
+              placeholder="Ej. IT IS ALL"
+              class="w-48 rounded bg-dark-surface border border-dark-border px-3 py-1.5 text-xs text-white"
+            />
+            <button
+              type="button"
+              [disabled]="admin.saving()"
+              (click)="saveBadgeLabel()"
+              class="px-3 py-1.5 rounded bg-white text-black text-xs font-mono font-bold uppercase hover:bg-zinc-200 disabled:opacity-50 transition"
+            >
+              Guardar etiqueta
+            </button>
+            @if (badgeSavedMsg()) {
+              <span class="text-[11px] font-mono text-emerald-400">{{ badgeSavedMsg() }}</span>
+            }
+          </div>
+        </div>
+
         <div class="grid gap-6 lg:grid-cols-12">
           <!-- Formulario Nuevo Producto -->
-          <form (ngSubmit)="submitProduct()" class="lg:col-span-5 space-y-4 rounded-lg border border-dark-border bg-dark-card p-5">
+          <div class="lg:col-span-5 space-y-4">
+          <form (ngSubmit)="submitProduct()" class="space-y-4 rounded-lg border border-dark-border bg-dark-card p-5">
             <h2 class="text-sm font-mono uppercase tracking-wider text-white">Nuevo Producto Multi-Categoría</h2>
+
+            <!-- Modalidad: Bajo Pedido vs En Stock -->
+            <div class="space-y-1.5">
+              <p class="text-[11px] font-mono text-zinc-400">Modalidad de disponibilidad</p>
+              <div class="grid gap-2 grid-cols-2">
+                <button
+                  type="button"
+                  (click)="selectStockType('BAJO_PEDIDO')"
+                  class="rounded-lg border p-2.5 text-left transition"
+                  [class]="stockType === 'BAJO_PEDIDO' ? 'border-amber-400 bg-amber-500/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                >
+                  <p class="text-xs font-mono font-bold text-white">Bajo Pedido</p>
+                  <p class="text-[10px] text-zinc-400">Sin stock fijo (compras al pedir)</p>
+                </button>
+                <button
+                  type="button"
+                  (click)="selectStockType('EN_SITIO')"
+                  class="rounded-lg border p-2.5 text-left transition"
+                  [class]="stockType === 'EN_SITIO' ? 'border-emerald-400 bg-emerald-500/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                >
+                  <p class="text-xs font-mono font-bold text-white">En Stock (Físico)</p>
+                  <p class="text-[10px] text-zinc-400">Ej. 1 prenda única disponible</p>
+                </button>
+              </div>
+            </div>
 
             <div class="grid gap-3 sm:grid-cols-2">
               <div>
@@ -111,28 +248,41 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
             </div>
 
             <div class="grid gap-3 sm:grid-cols-3">
-              <div class="sm:col-span-2">
+              <div [class]="stockType === 'EN_SITIO' ? 'sm:col-span-2' : 'sm:col-span-3'">
                 <label class="block text-[11px] font-mono text-zinc-400 mb-1">Nombre</label>
                 <input
                   name="name"
                   type="text"
                   required
                   [(ngModel)]="name"
-                  placeholder="Ej. Perfume Noir 100ml"
+                  placeholder="Ej. Hoodie Heavyweight Noir"
                   class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
                 />
               </div>
-              <div>
-                <label class="block text-[11px] font-mono text-zinc-400 mb-1">Stock</label>
-                <input
-                  name="stock"
-                  type="number"
-                  min="0"
-                  required
-                  [(ngModel)]="stock"
-                  class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
-                />
-              </div>
+              @if (stockType === 'EN_SITIO') {
+                <div>
+                  <label class="block text-[11px] font-mono text-zinc-400 mb-1">Stock</label>
+                  <input
+                    name="stock"
+                    type="number"
+                    min="0"
+                    required
+                    [(ngModel)]="stock"
+                    class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              }
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-mono text-zinc-400 mb-1">Tiempo de entrega (Opcional)</label>
+              <input
+                name="deliveryTime"
+                type="text"
+                [(ngModel)]="deliveryTime"
+                [placeholder]="stockType === 'BAJO_PEDIDO' ? 'Ej. Bajo pedido · 2 a 4 días hábiles' : 'Ej. Entrega inmediata (1 prenda única)'"
+                class="w-full rounded bg-dark-surface border border-dark-border px-3 py-2 text-xs text-white"
+              />
             </div>
 
             <div>
@@ -245,29 +395,87 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
             </button>
           </form>
 
+          <!-- Importador masivo desde Google Sheets / Excel (CSV) -->
+          <details class="rounded-lg border border-dark-border bg-dark-card p-4">
+            <summary class="cursor-pointer text-xs font-mono uppercase tracking-wider text-white select-none">
+              Importar catálogo desde Google Sheets / Excel (.csv)
+            </summary>
+            <div class="mt-3 space-y-3">
+              <p class="text-[11px] text-zinc-400 leading-relaxed">
+                En Google Sheets o Excel usa <strong>Archivo → Descargar → CSV (.csv)</strong> con columnas:
+                <code class="text-zinc-200">nombre, categoria, precio, imagen_url, disponibilidad, stock, tallas, descripcion, tiempo_entrega</code>.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  (click)="downloadCsvTemplate()"
+                  class="px-3 py-1.5 rounded border border-white/20 bg-dark-surface text-[11px] font-mono text-zinc-200 hover:text-white transition"
+                >
+                  Descargar plantilla CSV
+                </button>
+              </div>
+              <input
+                #csvInput
+                type="file"
+                accept=".csv,.tsv,text/csv"
+                (change)="onCsvSelected($event)"
+                class="block w-full text-xs text-zinc-400 file:mr-3 file:rounded file:border-0 file:bg-dark-elevated file:px-3 file:py-1.5 file:text-xs file:text-white"
+              />
+              @if (csvPreview().length) {
+                <div class="rounded border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
+                  <p class="text-xs font-mono text-emerald-300">
+                    {{ csvPreview().length }} producto(s) listo(s) para importar a la base de datos.
+                  </p>
+                  <button
+                    type="button"
+                    [disabled]="admin.saving()"
+                    (click)="runCsvImport()"
+                    class="w-full rounded bg-emerald-400 py-2 text-xs font-mono font-bold uppercase text-black hover:bg-emerald-300 disabled:opacity-50 transition"
+                  >
+                    Importar {{ csvPreview().length }} producto(s)
+                  </button>
+                </div>
+              }
+              @if (csvSuccessMsg()) {
+                <p class="text-xs font-mono text-emerald-400">{{ csvSuccessMsg() }}</p>
+              }
+            </div>
+          </details>
+          </div>
+
           <!-- Listado de Productos -->
           <div class="lg:col-span-7 space-y-3">
             @for (prod of admin.products(); track prod.id) {
               <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
                 <div class="space-y-1">
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-dark-surface text-zinc-300">{{ prod.category }}</span>
+                    <span
+                      class="text-[10px] font-mono uppercase px-2 py-0.5 rounded border"
+                      [class]="prod.stock_type === 'BAJO_PEDIDO' ? 'border-amber-400/40 text-amber-300 bg-amber-500/10' : 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10'"
+                    >
+                      {{ prod.stock_type === 'BAJO_PEDIDO' ? 'Bajo pedido' : 'En stock' }}
+                    </span>
                     <span class="font-semibold text-sm text-white">{{ prod.name }}</span>
                   </div>
                   <p class="text-xs font-mono text-zinc-400">
-                    {{ (prod.price_cents / 100) | price }} · {{ (admin.mediaByProduct()[prod.id] || []).length }} archivo(s) media
+                    {{ (prod.price_cents / 100) | price }} · {{ prod.delivery_time || ((admin.mediaByProduct()[prod.id] || []).length + ' archivo(s) media') }}
                   </p>
                 </div>
 
                 <div class="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="0"
-                    [value]="prod.stock"
-                    (change)="onStockChange(prod.id, $event)"
-                    aria-label="Stock"
-                    class="w-16 rounded bg-dark-surface border border-dark-border px-2 py-1 text-xs text-center text-white"
-                  />
+                  @if (prod.stock_type !== 'BAJO_PEDIDO') {
+                    <input
+                      type="number"
+                      min="0"
+                      [value]="prod.stock"
+                      (change)="onStockChange(prod.id, $event)"
+                      aria-label="Stock"
+                      class="w-16 rounded bg-dark-surface border border-dark-border px-2 py-1 text-xs text-center text-white"
+                    />
+                  } @else {
+                    <span class="text-[10px] font-mono text-zinc-500 px-2">Sin stock</span>
+                  }
                   <button
                     type="button"
                     (click)="admin.toggleProductActive(prod)"
@@ -405,26 +613,36 @@ type AdminTab = 'catalog' | 'orders' | 'finance';
     </section>
   `
 })
-export class StoreAdminComponent implements OnInit {
+export class StoreAdminComponent {
   readonly admin = inject(StoreAdminService);
   private readonly mediaCompressor = inject(MediaCompressionService);
   private readonly demo = inject(DevDemoService);
   private readonly supabase = inject(SupabaseService);
   private readonly router = inject(Router);
 
+  readonly queryStoreId = input<string | undefined>(undefined, { alias: 'storeId' });
+
   readonly imagesInput = viewChild<ElementRef<HTMLInputElement>>('imagesInput');
   readonly videoInput = viewChild<ElementRef<HTMLInputElement>>('videoInput');
+  readonly csvInput = viewChild<ElementRef<HTMLInputElement>>('csvInput');
 
   readonly activeTab = signal<AdminTab>('catalog');
   readonly selectedImages = signal<File[]>([]);
   readonly selectedVideo = signal<File | null>(null);
   readonly formError = signal<string | null>(null);
+  readonly badgeSavedMsg = signal<string | null>(null);
+  readonly csvPreview = signal<CsvImportProductRow[]>([]);
+  readonly csvSuccessMsg = signal<string | null>(null);
+  readonly storeAccentHex = computed(() => accentHexForPreset(this.admin.storeProfile()?.accentPreset));
 
+  badgeLabelInput = '';
   category: ProductCategory = 'ropa';
+  stockType: StockType = 'BAJO_PEDIDO';
+  deliveryTime = 'Bajo pedido · 2 a 4 días hábiles';
   name = '';
   description = '';
   priceCop = 120000;
-  stock = 10;
+  stock = 1;
   sizesInput = 'S, M, L, XL';
   fitInput = '';
   volumeMl = 100;
@@ -446,8 +664,160 @@ export class StoreAdminComponent implements OnInit {
     );
   });
 
-  ngOnInit(): void {
-    void this.admin.loadDashboard();
+  constructor() {
+    effect(() => {
+      const sid = this.queryStoreId();
+      void this.admin.loadDashboard(sid);
+    });
+
+    effect(() => {
+      const profile = this.admin.storeProfile();
+      if (profile) {
+        this.badgeLabelInput = profile.badgeLabel ?? profile.name;
+      }
+    });
+  }
+
+  selectStockType(type: StockType): void {
+    this.stockType = type;
+    if (type === 'BAJO_PEDIDO') {
+      this.stock = 0;
+      if (!this.deliveryTime || this.deliveryTime.includes('inmediata')) {
+        this.deliveryTime = 'Bajo pedido · 2 a 4 días hábiles';
+      }
+    } else {
+      if (this.stock <= 0) this.stock = 1;
+      if (!this.deliveryTime || this.deliveryTime.includes('Bajo pedido')) {
+        this.deliveryTime = 'Entrega inmediata (1 prenda única)';
+      }
+    }
+  }
+
+  async saveBadgeLabel(): Promise<void> {
+    this.badgeSavedMsg.set(null);
+    await this.admin.updateStoreBadgeLabel(this.badgeLabelInput);
+    if (!this.admin.error()) {
+      this.badgeSavedMsg.set('✓ Guardada');
+      setTimeout(() => this.badgeSavedMsg.set(null), 2000);
+    }
+  }
+
+  downloadCsvTemplate(): void {
+    const csv = [
+      'nombre,categoria,precio,imagen_url,disponibilidad,stock,tallas,descripcion,tiempo_entrega',
+      'Hoodie Heavyweight Noir,ropa,185000,https://ejemplo.com/hoodie.webp,BAJO_PEDIDO,0,"S, M, L, XL",Algodon 480GSM bajo pedido,Bajo pedido 2 a 4 dias',
+      'Chaqueta Unica Stock,ropa,240000,https://ejemplo.com/chaqueta.webp,EN_SITIO,1,M,Prenda unica disponible en casa,Entrega inmediata'
+    ].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'plantilla-catalogo-itisall.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async onCsvSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    this.csvSuccessMsg.set(null);
+    this.formError.set(null);
+    if (!file) {
+      this.csvPreview.set([]);
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        this.formError.set('El archivo CSV debe incluir encabezados y al menos 1 producto.');
+        this.csvPreview.set([]);
+        return;
+      }
+
+      const first = lines[0];
+      const delimiter = first.includes('\t') ? '\t' : first.includes(';') && !first.includes(',') ? ';' : ',';
+      const headers = splitCsvLine(first, delimiter).map((h) =>
+        h
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim()
+      );
+
+      const idx = (names: string[]) => headers.findIndex((h) => names.some((n) => h.includes(n)));
+      const iName = idx(['nombre', 'producto', 'name']);
+      const iPrice = idx(['precio', 'price', 'venta']);
+      const iCat = idx(['categoria', 'category']);
+      const iImg = idx(['imagen', 'foto', 'image', 'url']);
+      const iDisp = idx(['disponib', 'stock_type', 'modalidad', 'tipo']);
+      const iStock = idx(['stock', 'cantidad', 'unidades']);
+      const iSizes = idx(['talla', 'size']);
+      const iDesc = idx(['desc', 'nota']);
+      const iTime = idx(['tiempo', 'entrega', 'delivery']);
+
+      if (iName < 0 || iPrice < 0) {
+        this.formError.set('El CSV debe tener al menos columnas "nombre" y "precio".');
+        this.csvPreview.set([]);
+        return;
+      }
+
+      const parsed: CsvImportProductRow[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = splitCsvLine(lines[i], delimiter);
+        const name = (cols[iName] || '').trim();
+        const priceCop = parseCopPrice(cols[iPrice] || '');
+        if (!name || priceCop <= 0) continue;
+
+        const dispRaw = (iDisp >= 0 ? cols[iDisp] || '' : '').toUpperCase();
+        const rawStock = iStock >= 0 ? Number((cols[iStock] || '').replace(/[^\d]/g, '')) : 0;
+        const stockType: StockType =
+          dispRaw.includes('SITIO') || dispRaw.includes('STOCK') || (dispRaw === '' && rawStock > 0)
+            ? 'EN_SITIO'
+            : 'BAJO_PEDIDO';
+        const sizesRaw = iSizes >= 0 ? cols[iSizes] || '' : '';
+        const sizes = sizesRaw
+          .split(/[,/|]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        parsed.push({
+          name,
+          category: normalizeCategory(iCat >= 0 ? cols[iCat] || 'ropa' : 'ropa'),
+          priceCop,
+          imageUrl: iImg >= 0 ? (cols[iImg] || '').trim() : '',
+          stockType,
+          stock: stockType === 'BAJO_PEDIDO' ? 0 : Math.max(1, rawStock || 1),
+          sizes: sizes.length ? sizes : ['Única'],
+          description: iDesc >= 0 ? (cols[iDesc] || '').trim() : '',
+          deliveryTime: iTime >= 0 ? (cols[iTime] || '').trim() : ''
+        });
+      }
+
+      if (!parsed.length) {
+        this.formError.set('No se encontraron filas válidas con nombre y precio > 0.');
+      }
+      this.csvPreview.set(parsed);
+    } catch {
+      this.formError.set('No se pudo leer el archivo CSV.');
+      this.csvPreview.set([]);
+    }
+  }
+
+  async runCsvImport(): Promise<void> {
+    const rows = this.csvPreview();
+    if (!rows.length) return;
+    this.formError.set(null);
+    try {
+      const count = await this.admin.importProductsFromRows(rows);
+      this.csvPreview.set([]);
+      this.csvSuccessMsg.set(`✓ ${count} producto(s) importados correctamente.`);
+      const el = this.csvInput()?.nativeElement;
+      if (el) el.value = '';
+    } catch (err) {
+      this.formError.set(err instanceof Error ? err.message : 'Error importando CSV.');
+    }
   }
 
   onStockChange(productId: string, event: Event): void {
@@ -504,7 +874,7 @@ export class StoreAdminComponent implements OnInit {
       this.formError.set('El precio debe ser mayor a 0.');
       return;
     }
-    if (!Number.isFinite(this.stock) || this.stock < 0) {
+    if (this.stockType === 'EN_SITIO' && (!Number.isFinite(this.stock) || this.stock < 0)) {
       this.formError.set('El stock debe ser 0 o mayor.');
       return;
     }
@@ -516,7 +886,9 @@ export class StoreAdminComponent implements OnInit {
         name: this.name,
         description: this.description,
         priceCop: this.priceCop,
-        stock: this.stock,
+        stock: this.stockType === 'BAJO_PEDIDO' ? 0 : this.stock,
+        stockType: this.stockType,
+        deliveryTime: this.deliveryTime,
         attributes,
         featured: false,
         images: this.selectedImages(),
