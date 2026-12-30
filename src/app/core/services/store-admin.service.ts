@@ -11,7 +11,6 @@ import {
   StoreRow,
   mapStoreRow
 } from '../models/store.model';
-import { DevDemoService } from './dev-demo.service';
 import { MediaCompressionService } from './media-compression.service';
 import { SupabaseService } from './supabase.service';
 
@@ -81,12 +80,6 @@ const SETTLEMENT_COLUMNS =
 export class StoreAdminService {
   private readonly supabase = inject(SupabaseService);
   private readonly compressor = inject(MediaCompressionService);
-  private readonly demo = inject(DevDemoService);
-
-  private get isDemoMode(): boolean {
-    const demoRole = this.demo.activeRole();
-    return this.demo.enabled && (demoRole === 'store_admin' || demoRole === 'super_admin');
-  }
 
   readonly storeId = signal<string | null>(null);
   readonly storeProfile = signal<StoreProfile | null>(null);
@@ -102,54 +95,6 @@ export class StoreAdminService {
   async loadDashboard(overrideStoreId?: string): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
-
-    if (this.isDemoMode) {
-      const targetId = overrideStoreId || this.demo.stores()[0]?.id || 'demo-store-1';
-      const profile = this.demo.stores().find((s) => s.id === targetId) ?? this.demo.stores()[0] ?? null;
-      const effectiveId = profile?.id ?? targetId;
-      this.managedAsSuperAdmin.set(this.demo.activeRole() === 'super_admin');
-      this.storeId.set(effectiveId);
-      this.storeProfile.set(profile);
-      this.products.set(this.demo.mtProducts().filter((p) => p.store_id === effectiveId));
-      this.orders.set(
-        this.demo
-          .superOrders()
-          .filter((o) => o.store_id === effectiveId)
-          .map((o) => ({
-            id: o.id,
-            order_code: o.order_code,
-            customer_name: o.customer_name,
-            customer_phone: o.customer_phone,
-            city: o.city,
-            subtotal_cents: o.subtotal_cents,
-            commission_cents: o.commission_cents,
-            shipping_fee_cents: o.shipping_fee_cents,
-            net_to_store_cents: o.net_to_store_cents,
-            status: o.status,
-            logistics_mode: o.logistics_mode,
-            created_at: o.created_at
-          }))
-      );
-      this.settlements.set(
-        this.demo
-          .superSettlements()
-          .filter((s) => s.store_id === effectiveId)
-          .map((s) => ({
-            id: s.id,
-            period_start: s.period_start,
-            period_end: s.period_end,
-            gross_cents: s.gross_cents,
-            commission_cents: s.commission_cents,
-            shipping_cents: s.shipping_cents,
-            net_paid_cents: s.net_paid_cents,
-            status: s.status,
-            paid_at: s.paid_at
-          }))
-      );
-      this.mediaByProduct.set({});
-      this.loading.set(false);
-      return;
-    }
 
     try {
       const { role, storeId: sessionStoreId } = await this.supabase.getSessionRole();
@@ -204,7 +149,6 @@ export class StoreAdminService {
       if (!storeRes.error && storeRes.data) {
         this.storeProfile.set(mapStoreRow(storeRes.data as StoreRow));
       }
-
       if (productsRes.error) throw productsRes.error;
       if (ordersRes.error) throw ordersRes.error;
       if (settlementsRes.error) throw settlementsRes.error;
@@ -266,7 +210,7 @@ export class StoreAdminService {
     if (!Number.isFinite(input.priceCop) || input.priceCop <= 0) {
       throw new Error('El precio debe ser mayor a 0.');
     }
-    if (!Number.isFinite(input.stock) || input.stock < 0) {
+    if (input.stockType === 'EN_SITIO' && (!Number.isFinite(input.stock) || input.stock < 0)) {
       throw new Error('El stock debe ser un entero mayor o igual a 0.');
     }
     if (input.images.length > 5) throw new Error('Máximo 5 fotos por producto.');
@@ -280,30 +224,6 @@ export class StoreAdminService {
     this.error.set(null);
 
     const effectiveStock = input.stockType === 'BAJO_PEDIDO' ? 0 : Math.max(0, Math.floor(input.stock));
-
-    if (this.isDemoMode) {
-      const demoRow: MultiProductRow & { imageUrl: string } = {
-        id: crypto.randomUUID(),
-        store_id: sid,
-        category: input.category,
-        name: input.name.trim(),
-        description: input.description.trim() || null,
-        price_cents: Math.round(input.priceCop * 100),
-        stock: effectiveStock,
-        stock_type: input.stockType,
-        delivery_time: input.deliveryTime?.trim() || null,
-        attributes: input.attributes,
-        is_active: true,
-        featured: input.featured,
-        created_at: new Date().toISOString(),
-        imageUrl: '/assets/products/product-1.jpeg'
-      };
-      this.demo.mtProducts.update((list) => [demoRow, ...list]);
-      await this.loadDashboard(sid);
-      this.saving.set(false);
-      return;
-    }
-
     const client = await this.supabase.getClient();
     const productId = crypto.randomUUID();
     const uploadedPaths: string[] = [];
@@ -320,7 +240,6 @@ export class StoreAdminService {
         sort_order: number;
       }> = [];
 
-      // 1. Comprimir y subir imágenes primero para evitar productos activos sin fotos si falla la subida
       for (let i = 0; i < input.images.length; i++) {
         const pair = await this.compressor.compressProductImage(input.images[i]);
         const stamp = `${Date.now()}-${i}`;
@@ -359,7 +278,6 @@ export class StoreAdminService {
         });
       }
 
-      // 2. Comprimir video opcional con worker FFmpeg si está configurado (fallback a archivo original)
       if (input.video && videoDurationMs !== null) {
         const compressedVideo = environment.ffmpegWorkerUrl
           ? await this.compressor.compressVideoWithWorker(input.video, environment.ffmpegWorkerUrl)
@@ -388,7 +306,6 @@ export class StoreAdminService {
         });
       }
 
-      // 3. Insertar producto y registros de media; si falla media, limpiar producto y archivos subidos
       const priceCents = Math.round(input.priceCop * 100);
       const { error: insertErr } = await client.from('mt_products').insert({
         id: productId,
@@ -427,16 +344,6 @@ export class StoreAdminService {
   }
 
   async toggleProductActive(product: MultiProductRow): Promise<void> {
-    if (this.isDemoMode) {
-      const next = !product.is_active;
-      this.demo.mtProducts.update((list) =>
-        list.map((p) => (p.id === product.id ? { ...p, is_active: next } : p))
-      );
-      this.products.update((list) =>
-        list.map((p) => (p.id === product.id ? { ...p, is_active: next } : p))
-      );
-      return;
-    }
     const client = await this.supabase.getClient();
     const { error } = await client
       .from('mt_products')
@@ -457,15 +364,6 @@ export class StoreAdminService {
       return;
     }
     const safeStock = Math.max(0, Math.floor(stock));
-    if (this.isDemoMode) {
-      this.demo.mtProducts.update((list) =>
-        list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
-      );
-      this.products.update((list) =>
-        list.map((p) => (p.id === product.id ? { ...p, stock: safeStock } : p))
-      );
-      return;
-    }
     const client = await this.supabase.getClient();
     const { error } = await client
       .from('mt_products')
@@ -480,30 +378,11 @@ export class StoreAdminService {
     );
   }
 
-  /** Permite a la tienda confirmar y despachar sus propios pedidos con LOGISTICA_TIENDA. */
   async manageOwnLogisticsOrder(
     orderId: string,
     nextStatus: 'CONFIRMADO' | 'EN_RUTA' | 'ENTREGADO' | 'CANCELADO'
   ): Promise<void> {
     this.error.set(null);
-
-    if (this.isDemoMode) {
-      const target = this.demo.superOrders().find((o) => o.id === orderId);
-      if (!target || target.logistics_mode !== 'LOGISTICA_TIENDA') {
-        this.error.set('Este pedido pertenece a la logística de la plataforma.');
-        return;
-      }
-      if (target.status === 'ENTREGADO' && nextStatus === 'CANCELADO') {
-        this.error.set('No se puede cancelar un pedido ya ENTREGADO.');
-        return;
-      }
-      this.demo.superOrders.update((list) =>
-        list.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
-      );
-      this.orders.set(this.demo.getStoreOrdersForDemo());
-      return;
-    }
-
     this.saving.set(true);
     try {
       const client = await this.supabase.getClient();
@@ -522,7 +401,6 @@ export class StoreAdminService {
     }
   }
 
-  /** Actualiza únicamente la etiqueta visible (badge_label) de la tienda. */
   async updateStoreBadgeLabel(rawLabel: string): Promise<void> {
     const sid = this.storeId();
     if (!sid) return;
@@ -531,14 +409,6 @@ export class StoreAdminService {
     this.error.set(null);
 
     try {
-      if (this.isDemoMode) {
-        this.demo.stores.update((list) =>
-          list.map((s) => (s.id === sid ? { ...s, badgeLabel: clean } : s))
-        );
-        this.storeProfile.update((p) => (p ? { ...p, badgeLabel: clean } : p));
-        return;
-      }
-
       const client = await this.supabase.getClient();
       if (this.managedAsSuperAdmin()) {
         const { error } = await client.from('stores').update({ badge_label: clean }).eq('id', sid);
@@ -555,7 +425,6 @@ export class StoreAdminService {
     }
   }
 
-  /** Importación masiva desde CSV / Excel / Google Sheets hacia mt_products + product_media. */
   async importProductsFromRows(rows: CsvImportProductRow[]): Promise<number> {
     const sid = this.storeId();
     if (!sid || !rows.length) return 0;
@@ -564,28 +433,6 @@ export class StoreAdminService {
     this.error.set(null);
 
     try {
-      if (this.isDemoMode) {
-        const created: Array<MultiProductRow & { imageUrl: string }> = rows.map((r) => ({
-          id: crypto.randomUUID(),
-          store_id: sid,
-          category: r.category,
-          name: r.name,
-          description: r.description?.trim() || null,
-          price_cents: Math.round(r.priceCop * 100),
-          stock: r.stockType === 'BAJO_PEDIDO' ? 0 : Math.max(0, Math.floor(r.stock)),
-          stock_type: r.stockType,
-          delivery_time: r.deliveryTime?.trim() || (r.stockType === 'BAJO_PEDIDO' ? 'Bajo pedido · 2 a 4 días' : 'Entrega inmediata'),
-          attributes: { sizes: r.sizes.length ? r.sizes : ['Única'] },
-          is_active: true,
-          featured: false,
-          created_at: new Date().toISOString(),
-          imageUrl: r.imageUrl || '/assets/products/product-1.jpeg'
-        }));
-        this.demo.mtProducts.update((list) => [...created, ...list]);
-        await this.loadDashboard(sid);
-        return created.length;
-      }
-
       const client = await this.supabase.getClient();
       const productPayload = rows.map((r) => ({
         id: crypto.randomUUID(),

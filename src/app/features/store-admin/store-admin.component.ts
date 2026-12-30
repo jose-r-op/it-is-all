@@ -13,7 +13,6 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ProductCategory, StockType, accentHexForPreset } from '../../core/models/store.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
-import { DevDemoService } from '../../core/services/dev-demo.service';
 import { MediaCompressionService } from '../../core/services/media-compression.service';
 import { CsvImportProductRow, StoreAdminService } from '../../core/services/store-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
@@ -616,7 +615,6 @@ function normalizeCategory(raw: string): ProductCategory {
 export class StoreAdminComponent {
   readonly admin = inject(StoreAdminService);
   private readonly mediaCompressor = inject(MediaCompressionService);
-  private readonly demo = inject(DevDemoService);
   private readonly supabase = inject(SupabaseService);
   private readonly router = inject(Router);
 
@@ -908,7 +906,6 @@ export class StoreAdminComponent {
   }
 
   async logout(): Promise<void> {
-    this.demo.clearDemoRole();
     await this.supabase.signOut();
     await this.router.navigate(['/']);
   }

@@ -233,6 +233,30 @@ CREATE TABLE IF NOT EXISTS public.shipments (
   delivered_at timestamptz
 );
 
+-- 9. Registro de Ventas Confirmadas por Tienda (trazabilidad tienda <-> venta)
+CREATE TABLE IF NOT EXISTS public.store_sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid UNIQUE NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  order_code text NOT NULL,
+  store_id uuid NOT NULL REFERENCES public.stores(id),
+  store_name text NOT NULL,
+  customer_name text NOT NULL,
+  items_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
+  gross_cents bigint NOT NULL CHECK (gross_cents >= 0),
+  commission_cents bigint NOT NULL CHECK (commission_cents >= 0),
+  shipping_fee_cents bigint NOT NULL CHECK (shipping_fee_cents >= 0),
+  net_to_store_cents bigint NOT NULL CHECK (net_to_store_cents >= 0),
+  logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA' CHECK (logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA')),
+  sale_status text NOT NULL DEFAULT 'CONFIRMADA' CHECK (sale_status IN ('CONFIRMADA', 'ENTREGADA', 'ANULADA')),
+  confirmed_by_role text NOT NULL DEFAULT 'super_admin',
+  confirmed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_store_sales_store_confirmed
+  ON public.store_sales (store_id, confirmed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_store_sales_status
+  ON public.store_sales (sale_status, confirmed_at DESC);
+
 -- ==========================================
 -- PERMISOS EXPLÍCITOS DATA API (LEAST PRIVILEGE)
 -- ==========================================
@@ -246,7 +270,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.orders,
   public.order_items,
   public.shipments,
-  public.settlements
+  public.settlements,
+  public.store_sales
 TO authenticated;
 
 -- ==========================================
@@ -260,6 +285,7 @@ ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shipments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.settlements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_sales ENABLE ROW LEVEL SECURITY;
 
 -- Lectura pública de catálogo activo
 DROP POLICY IF EXISTS "public_read_active_stores" ON public.stores;
@@ -341,6 +367,12 @@ CREATE POLICY "super_admin_all_settlements" ON public.settlements
   USING ((SELECT public.auth_role()) = 'super_admin')
   WITH CHECK ((SELECT public.auth_role()) = 'super_admin');
 
+DROP POLICY IF EXISTS "super_admin_all_store_sales" ON public.store_sales;
+CREATE POLICY "super_admin_all_store_sales" ON public.store_sales
+  FOR ALL TO authenticated
+  USING ((SELECT public.auth_role()) = 'super_admin')
+  WITH CHECK ((SELECT public.auth_role()) = 'super_admin');
+
 -- Store Admin: aislado estrictamente por store_id
 DROP POLICY IF EXISTS "store_admin_read_own_store" ON public.stores;
 CREATE POLICY "store_admin_read_own_store" ON public.stores
@@ -398,6 +430,11 @@ CREATE POLICY "store_admin_read_own_shipments" ON public.shipments
 
 DROP POLICY IF EXISTS "store_admin_read_own_settlements" ON public.settlements;
 CREATE POLICY "store_admin_read_own_settlements" ON public.settlements
+  FOR SELECT TO authenticated
+  USING ((SELECT public.auth_role()) = 'store_admin' AND store_id = (SELECT public.auth_store_id()));
+
+DROP POLICY IF EXISTS "store_admin_read_own_sales" ON public.store_sales;
+CREATE POLICY "store_admin_read_own_sales" ON public.store_sales
   FOR SELECT TO authenticated
   USING ((SELECT public.auth_role()) = 'store_admin' AND store_id = (SELECT public.auth_store_id()));
 
@@ -501,6 +538,44 @@ BEGIN
   INSERT INTO public.shipments (order_id, carrier)
   VALUES (p_order_id, COALESCE(v_logistics, 'LOGISTICA_PROPIA'))
   ON CONFLICT (order_id) DO UPDATE SET carrier = EXCLUDED.carrier;
+
+  -- Registrar venta oficial en public.store_sales (identifica tienda y detalle vendido)
+  INSERT INTO public.store_sales (
+    order_id, order_code, store_id, store_name, customer_name,
+    items_snapshot, gross_cents, commission_cents, shipping_fee_cents,
+    net_to_store_cents, logistics_mode, sale_status, confirmed_by_role
+  )
+  SELECT
+    o.id,
+    o.order_code,
+    o.store_id,
+    s.name,
+    o.customer_name,
+    COALESCE((
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'product_id', oi.product_id,
+          'product_name', p.name,
+          'quantity', oi.quantity,
+          'unit_price_cents', oi.unit_price_cents,
+          'attributes', oi.selected_attributes
+        )
+      )
+      FROM public.order_items oi
+      JOIN public.mt_products p ON p.id = oi.product_id
+      WHERE oi.order_id = o.id
+    ), '[]'::jsonb),
+    o.subtotal_cents,
+    o.commission_cents,
+    o.shipping_fee_cents,
+    o.net_to_store_cents,
+    COALESCE(o.logistics_mode, 'LOGISTICA_PROPIA'),
+    'CONFIRMADA',
+    'super_admin'
+  FROM public.orders o
+  JOIN public.stores s ON s.id = o.store_id
+  WHERE o.id = p_order_id
+  ON CONFLICT (order_id) DO UPDATE SET sale_status = 'CONFIRMADA';
 END;
 $$;
 
@@ -780,6 +855,9 @@ BEGIN
     INSERT INTO public.shipments (order_id, delivered_at)
     VALUES (p_order_id, now())
     ON CONFLICT (order_id) DO UPDATE SET delivered_at = COALESCE(public.shipments.delivered_at, EXCLUDED.delivered_at);
+    UPDATE public.store_sales SET sale_status = 'ENTREGADA' WHERE order_id = p_order_id;
+  ELSIF p_status = 'CANCELADO' THEN
+    UPDATE public.store_sales SET sale_status = 'ANULADA' WHERE order_id = p_order_id;
   END IF;
 END;
 $$;
@@ -1008,6 +1086,34 @@ BEGIN
     INSERT INTO public.shipments (order_id, carrier)
     VALUES (p_order_id, 'LOGISTICA_TIENDA')
     ON CONFLICT (order_id) DO UPDATE SET carrier = 'LOGISTICA_TIENDA';
+
+    INSERT INTO public.store_sales (
+      order_id, order_code, store_id, store_name, customer_name,
+      items_snapshot, gross_cents, commission_cents, shipping_fee_cents,
+      net_to_store_cents, logistics_mode, sale_status, confirmed_by_role
+    )
+    SELECT
+      o.id, o.order_code, o.store_id, s.name, o.customer_name,
+      COALESCE((
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'product_id', oi.product_id,
+            'product_name', p.name,
+            'quantity', oi.quantity,
+            'unit_price_cents', oi.unit_price_cents,
+            'attributes', oi.selected_attributes
+          )
+        )
+        FROM public.order_items oi
+        JOIN public.mt_products p ON p.id = oi.product_id
+        WHERE oi.order_id = o.id
+      ), '[]'::jsonb),
+      o.subtotal_cents, o.commission_cents, o.shipping_fee_cents,
+      o.net_to_store_cents, 'LOGISTICA_TIENDA', 'CONFIRMADA', 'store_admin'
+    FROM public.orders o
+    JOIN public.stores s ON s.id = o.store_id
+    WHERE o.id = p_order_id
+    ON CONFLICT (order_id) DO UPDATE SET sale_status = 'CONFIRMADA';
     RETURN;
   END IF;
 
@@ -1040,6 +1146,9 @@ BEGIN
     ON CONFLICT (order_id) DO UPDATE
       SET carrier = 'LOGISTICA_TIENDA',
           delivered_at = COALESCE(public.shipments.delivered_at, EXCLUDED.delivered_at);
+    UPDATE public.store_sales SET sale_status = 'ENTREGADA' WHERE order_id = p_order_id;
+  ELSIF p_next_status = 'CANCELADO' THEN
+    UPDATE public.store_sales SET sale_status = 'ANULADA' WHERE order_id = p_order_id;
   END IF;
 END;
 $$;
@@ -1077,3 +1186,131 @@ $$;
 
 REVOKE ALL ON FUNCTION public.store_update_own_badge_label(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.store_update_own_badge_label(text) TO authenticated;
+
+-- ==========================================
+-- RPC TRANSACCIONAL: CREAR TIENDA + USUARIO ADMIN EN SUPABASE AUTH (SOLO SUPER_ADMIN)
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.super_admin_create_store_with_user(
+  p_slug text,
+  p_name text,
+  p_badge_label text,
+  p_description text,
+  p_style_tag text,
+  p_accent_preset text,
+  p_commission_bps integer,
+  p_shipping_fee_cents bigint,
+  p_settlement_cycle text,
+  p_logistics_mode text,
+  p_logo_url text,
+  p_banner_url text,
+  p_is_active boolean,
+  p_admin_email text,
+  p_admin_password text
+)
+RETURNS TABLE (store_id uuid, user_id uuid, admin_email text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_store_id uuid;
+  v_user_id uuid := gen_random_uuid();
+  v_email text := lower(btrim(COALESCE(p_admin_email, '')));
+  v_pass text := COALESCE(p_admin_password, '');
+  v_instance_id uuid;
+BEGIN
+  IF (SELECT public.auth_role()) <> 'super_admin' THEN
+    RAISE EXCEPTION 'Solo super_admin puede crear tiendas y usuarios de tienda';
+  END IF;
+
+  IF v_email !~* '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN
+    RAISE EXCEPTION 'Correo electrónico inválido para el administrador de la tienda';
+  END IF;
+
+  IF length(v_pass) < 8 THEN
+    RAISE EXCEPTION 'La contraseña de la tienda debe tener al menos 8 caracteres';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_email) THEN
+    RAISE EXCEPTION 'Ya existe un usuario registrado con el correo %', v_email;
+  END IF;
+
+  INSERT INTO public.stores (
+    slug, name, badge_label, description, style_tag, accent_preset,
+    commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode,
+    logo_url, banner_url, is_active
+  ) VALUES (
+    p_slug,
+    btrim(p_name),
+    NULLIF(btrim(COALESCE(p_badge_label, '')), ''),
+    NULLIF(btrim(COALESCE(p_description, '')), ''),
+    p_style_tag,
+    p_accent_preset,
+    p_commission_bps,
+    p_shipping_fee_cents,
+    p_settlement_cycle,
+    COALESCE(p_logistics_mode, 'LOGISTICA_PROPIA'),
+    NULLIF(btrim(COALESCE(p_logo_url, '')), ''),
+    NULLIF(btrim(COALESCE(p_banner_url, '')), ''),
+    COALESCE(p_is_active, true)
+  )
+  RETURNING id INTO v_store_id;
+
+  SELECT COALESCE(
+    (SELECT u.instance_id FROM auth.users u LIMIT 1),
+    '00000000-0000-0000-0000-000000000000'::uuid
+  ) INTO v_instance_id;
+
+  INSERT INTO auth.users (
+    instance_id, id, aud, role, email, encrypted_password,
+    email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+    created_at, updated_at,
+    confirmation_token, recovery_token, email_change_token_new, email_change
+  ) VALUES (
+    v_instance_id,
+    v_user_id,
+    'authenticated',
+    'authenticated',
+    v_email,
+    extensions.crypt(v_pass, extensions.gen_salt('bf')),
+    now(),
+    jsonb_build_object(
+      'provider', 'email',
+      'providers', jsonb_build_array('email'),
+      'role', 'store_admin',
+      'store_id', v_store_id::text
+    ),
+    jsonb_build_object('store_name', btrim(p_name)),
+    now(),
+    now(),
+    '', '', '', ''
+  );
+
+  INSERT INTO auth.identities (
+    id, user_id, provider_id, identity_data, provider,
+    last_sign_in_at, created_at, updated_at
+  ) VALUES (
+    gen_random_uuid(),
+    v_user_id,
+    v_user_id::text,
+    jsonb_build_object(
+      'sub', v_user_id::text,
+      'email', v_email,
+      'email_verified', true,
+      'phone_verified', false
+    ),
+    'email',
+    now(),
+    now(),
+    now()
+  );
+
+  INSERT INTO public.store_users (user_id, store_id, role)
+  VALUES (v_user_id, v_store_id, 'store_admin');
+
+  RETURN QUERY SELECT v_store_id, v_user_id, v_email;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.super_admin_create_store_with_user(text, text, text, text, text, text, integer, bigint, text, text, text, text, boolean, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.super_admin_create_store_with_user(text, text, text, text, text, text, integer, bigint, text, text, text, text, boolean, text, text) TO authenticated;
