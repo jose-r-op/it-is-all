@@ -31,11 +31,6 @@ function normalize(text: string): string {
           <span class="text-3xl font-black leading-none" [style.color]="activeStore() ? 'var(--store-accent)' : '#ff2a4b'">.</span>
         </a>
 
-        <!-- Navegación central minimalista (solo Catálogo Personal) -->
-        <nav class="hidden items-center gap-6 text-xs font-mono tracking-widest text-neutral-300 md:flex uppercase" aria-label="Navegación principal">
-          <a href="#catalogo" class="transition hover:text-white">Catálogo Personal</a>
-        </nav>
-
         <!-- Botón de Carrito -->
         <div class="flex items-center gap-2">
           <button
