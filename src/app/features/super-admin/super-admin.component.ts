@@ -668,6 +668,9 @@ const OPERATIVE_CHECKLIST = [
                 <div class="h-full bg-amber-400 transition-all" [style.width.%]="globalProfitStats().barMyCommissionsPct" title="Tus Comisiones"></div>
                 <div class="h-full bg-sky-400 transition-all" [style.width.%]="globalProfitStats().barMyShippingPct" title="Tus Envíos Propios"></div>
                 <div class="h-full bg-emerald-400 transition-all" [style.width.%]="globalProfitStats().barAlliesNetPct" title="Neto Tiendas Aliadas"></div>
+                @if (globalProfitStats().barStoreShippingPct > 0) {
+                  <div class="h-full bg-purple-400 transition-all" [style.width.%]="globalProfitStats().barStoreShippingPct" title="Envíos Logística Tienda"></div>
+                }
               </div>
 
               <div class="space-y-2 text-xs font-mono">
@@ -687,6 +690,12 @@ const OPERATIVE_CHECKLIST = [
                   <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-400"></span> Neto tiendas aliadas ({{ globalProfitStats().barAlliesNetPct }}%)</span>
                   <span class="font-bold text-emerald-400">{{ (globalProfitStats().alliesNetCents / 100) | price }}</span>
                 </div>
+                @if (globalProfitStats().storeLogisticsShippingCents > 0) {
+                  <div class="flex items-center justify-between">
+                    <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-purple-400"></span> Envíos logística tienda ({{ globalProfitStats().barStoreShippingPct }}%)</span>
+                    <span class="font-bold text-purple-300">{{ (globalProfitStats().storeLogisticsShippingCents / 100) | price }}</span>
+                  </div>
+                }
               </div>
             </div>
 
@@ -1455,6 +1464,7 @@ export class SuperAdminComponent implements OnInit {
     let ownStoreNetCents = 0;
     let allyCommissionCents = 0;
     let ownLogisticsShippingCents = 0;
+    let storeLogisticsShippingCents = 0;
     let alliesNetCents = 0;
     let totalShippingCents = 0;
     let salesCount = 0;
@@ -1471,6 +1481,7 @@ export class SuperAdminComponent implements OnInit {
       if (s.sale_status === 'ENTREGADA') deliveredCount++;
       if (s.logistics_mode === 'LOGISTICA_TIENDA') {
         storeLogisticsCount++;
+        storeLogisticsShippingCents += s.shipping_fee_cents;
       } else {
         ownLogisticsCount++;
         ownLogisticsShippingCents += s.shipping_fee_cents;
@@ -1501,6 +1512,10 @@ export class SuperAdminComponent implements OnInit {
       totalCollectedCents > 0 ? Math.round((ownLogisticsShippingCents / totalCollectedCents) * 100) : 0;
     const barAlliesNetPct =
       totalCollectedCents > 0 ? Math.round((alliesNetCents / totalCollectedCents) * 100) : 0;
+    const barStoreShippingPct =
+      totalCollectedCents > 0 && storeLogisticsShippingCents > 0
+        ? Math.max(0, 100 - barMyOwnStorePct - barMyCommissionsPct - barMyShippingPct - barAlliesNetPct)
+        : 0;
 
     const storeFilter = this.salesStoreFilter();
     const paidSettlementsCents = this.superAdmin
@@ -1514,6 +1529,7 @@ export class SuperAdminComponent implements OnInit {
       ownStoreNetCents,
       allyCommissionCents,
       ownLogisticsShippingCents,
+      storeLogisticsShippingCents,
       alliesNetCents,
       myTotalProfitCents,
       totalCollectedCents,
@@ -1528,6 +1544,7 @@ export class SuperAdminComponent implements OnInit {
       barMyCommissionsPct,
       barMyShippingPct,
       barAlliesNetPct,
+      barStoreShippingPct,
       paidSettlementsCents,
       unpaidAlliesCents
     };

@@ -69,6 +69,8 @@ export interface CsvImportProductRow {
 }
 
 const STORE_COLUMNS =
+  'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_own_store, is_active, created_at';
+const STORE_COLUMNS_LEGACY =
   'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const MT_PRODUCT_COLUMNS =
   'id, store_id, category, name, description, price_cents, stock, stock_type, delivery_time, attributes, is_active, featured, created_at';
@@ -125,8 +127,20 @@ export class StoreAdminService {
       }
       this.storeId.set(effectiveStoreId);
 
-      const [storeRes, productsRes, ordersRes, settlementsRes] = await Promise.all([
-        client.from('stores').select(STORE_COLUMNS).eq('id', effectiveStoreId).maybeSingle(),
+      let storeData: StoreRow | null = null;
+      const firstStoreRes = await client.from('stores').select(STORE_COLUMNS).eq('id', effectiveStoreId).maybeSingle();
+      if (firstStoreRes.error && String(firstStoreRes.error.message ?? '').includes('is_own_store')) {
+        const legacyStoreRes = await client
+          .from('stores')
+          .select(STORE_COLUMNS_LEGACY)
+          .eq('id', effectiveStoreId)
+          .maybeSingle();
+        storeData = (legacyStoreRes.data as StoreRow | null) ?? null;
+      } else if (!firstStoreRes.error) {
+        storeData = (firstStoreRes.data as StoreRow | null) ?? null;
+      }
+
+      const [productsRes, ordersRes, settlementsRes] = await Promise.all([
         client
           .from('mt_products')
           .select(MT_PRODUCT_COLUMNS)
@@ -147,8 +161,8 @@ export class StoreAdminService {
           .limit(50)
       ]);
 
-      if (!storeRes.error && storeRes.data) {
-        this.storeProfile.set(mapStoreRow(storeRes.data as StoreRow));
+      if (storeData) {
+        this.storeProfile.set(mapStoreRow(storeData));
       }
       if (productsRes.error) throw productsRes.error;
       if (ordersRes.error) throw ordersRes.error;

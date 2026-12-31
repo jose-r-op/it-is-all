@@ -1000,11 +1000,13 @@ export class StoreAdminComponent {
 
     const barStorePct = totalCollectedCents > 0 ? Math.round((storeNetCents / totalCollectedCents) * 100) : 0;
     const barCommissionPct = totalCollectedCents > 0 ? Math.round((commissionCents / totalCollectedCents) * 100) : 0;
-    const barOwnShippingPct =
-      totalCollectedCents > 0 ? Math.round((ownLogisticsShippingCents / totalCollectedCents) * 100) : 0;
     const barStoreShippingPct =
-      totalCollectedCents > 0
-        ? Math.max(0, 100 - barStorePct - barCommissionPct - barOwnShippingPct)
+      totalCollectedCents > 0 && storeLogisticsShippingCents > 0
+        ? Math.round((storeLogisticsShippingCents / totalCollectedCents) * 100)
+        : 0;
+    const barOwnShippingPct =
+      totalCollectedCents > 0 && ownLogisticsShippingCents > 0
+        ? Math.max(0, 100 - barStorePct - barCommissionPct - barStoreShippingPct)
         : 0;
 
     const paidSettlementsCents = this.admin
