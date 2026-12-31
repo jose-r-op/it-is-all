@@ -36,14 +36,8 @@ function normalize(text: string): string {
           <a href="#catalogo" class="transition hover:text-white">Catálogo Personal</a>
         </nav>
 
-        <!-- Botón de Carrito y Acceso Admin -->
+        <!-- Botón de Carrito -->
         <div class="flex items-center gap-2">
-          <a
-            routerLink="/login"
-            class="inline-flex items-center rounded-full border border-white/10 bg-[#111114] px-3 py-2 text-[11px] font-mono uppercase tracking-wider text-neutral-400 transition hover:border-white/30 hover:text-white"
-          >
-            ADMIN
-          </a>
           <button
             type="button"
             (click)="cart.open()"
@@ -303,7 +297,6 @@ function normalize(text: string): string {
               <li><a href="#" class="hover:text-white transition">INICIO</a></li>
               <li><a href="#catalogo" class="hover:text-white transition">DROP 2026</a></li>
               <li><a href="#manifiesto" class="hover:text-white transition">MANIFIESTO</a></li>
-              <li><a routerLink="/login" class="hover:text-white transition">ACCESO ADMIN</a></li>
             </ul>
           </div>
           <div>

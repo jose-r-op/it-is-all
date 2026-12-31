@@ -7,6 +7,7 @@ import {
   StoreProfile,
   StoreRow,
   StoreStyleTag,
+  extractSupabaseError,
   mapStoreRow,
   slugifyStoreName
 } from '../models/store.model';
@@ -77,15 +78,18 @@ export interface CreateStoreInput {
   shippingFeeCop: number;
   settlementCycle: SettlementCycle;
   logisticsMode?: LogisticsMode;
+  isOwnStore?: boolean;
   isActive?: boolean;
   logoUrl?: string;
   bannerUrl?: string;
-  /** Credenciales iniciales obligatorias al crear una tienda nueva (Supabase Auth). */
+  /** Credenciales iniciales obligatorias al crear una tienda aliada (Supabase Auth). */
   adminEmail?: string;
   adminPassword?: string;
 }
 
 const STORE_COLUMNS =
+  'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_own_store, is_active, created_at';
+const STORE_COLUMNS_LEGACY =
   'id, slug, name, badge_label, description, style_tag, accent_preset, logo_url, banner_url, commission_bps, shipping_fee_cents, settlement_cycle, logistics_mode, is_active, created_at';
 const ORDER_COLUMNS =
   'id, order_code, store_id, customer_name, customer_phone, shipping_address, city, subtotal_cents, commission_cents, shipping_fee_cents, net_to_store_cents, status, logistics_mode, settlement_id, created_at';
@@ -113,92 +117,210 @@ export class SuperAdminService {
 
     try {
       const client = await this.supabase.getClient();
-      const [storesRes, ordersRes, settlementsRes, salesRes] = await Promise.all([
-        client.from('stores').select(STORE_COLUMNS).order('created_at', { ascending: false }).limit(200),
+      const firstStoresRes = await client
+        .from('stores')
+        .select(STORE_COLUMNS)
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      let rawStores: StoreRow[] = (firstStoresRes.data ?? []) as StoreRow[];
+      let storesError: unknown = firstStoresRes.error;
+
+      // Compatibilidad automática si aún no se ejecutó la columna is_own_store en Supabase
+      if (firstStoresRes.error && String(firstStoresRes.error.message ?? '').includes('is_own_store')) {
+        const legacyRes = await client
+          .from('stores')
+          .select(STORE_COLUMNS_LEGACY)
+          .order('created_at', { ascending: false })
+          .limit(200);
+        rawStores = (legacyRes.data ?? []) as StoreRow[];
+        storesError = legacyRes.error;
+      }
+
+      const [ordersRes, settlementsRes, salesRes] = await Promise.all([
         client.from('orders').select(ORDER_COLUMNS).order('created_at', { ascending: false }).limit(200),
         client.from('settlements').select(SETTLEMENT_COLUMNS).order('created_at', { ascending: false }).limit(100),
         client.from('store_sales').select(SALE_COLUMNS).order('confirmed_at', { ascending: false }).limit(200)
       ]);
 
-      if (storesRes.error) throw storesRes.error;
+      if (storesError) throw storesError;
       if (ordersRes.error) throw ordersRes.error;
       if (settlementsRes.error) throw settlementsRes.error;
 
-      this.stores.set(((storesRes.data ?? []) as StoreRow[]).map(mapStoreRow));
+      this.stores.set(rawStores.map(mapStoreRow));
       this.orders.set((ordersRes.data ?? []) as SuperOrderRow[]);
       this.settlements.set((settlementsRes.data ?? []) as SuperSettlementRow[]);
       this.sales.set(salesRes.error ? [] : ((salesRes.data ?? []) as StoreSaleRow[]));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Error cargando panel SuperAdmin.');
+      this.error.set(extractSupabaseError(err, 'Error cargando panel SuperAdmin.'));
     } finally {
       this.loading.set(false);
     }
   }
 
   /**
-   * Crea una tienda y su usuario `store_admin` real en Supabase Auth.
-   * Intenta primero la Edge Function `create-store-with-admin` y si no está desplegada usa el RPC atómico en PostgreSQL.
+   * Activa o recupera la tienda oficial propia del SuperAdmin ("IT IS ALL") sin crear un usuario externo.
    */
-  async createStore(input: CreateStoreInput): Promise<void> {
+  async activateOfficialOwnStore(): Promise<StoreProfile | null> {
     this.busy.set(true);
     this.error.set(null);
     this.successNotice.set(null);
 
-    const adminEmail = (input.adminEmail ?? '').trim().toLowerCase();
-    const adminPassword = input.adminPassword ?? '';
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adminEmail)) {
-      this.error.set('Ingresa un correo electrónico válido para el administrador de la tienda.');
+    try {
+      const existing = this.stores().find((s) => s.isOwnStore || s.slug === 'it-is-all');
+      if (existing) return existing;
+
+      const client = await this.supabase.getClient();
+      const basePayload = {
+        slug: 'it-is-all',
+        name: 'IT IS ALL',
+        badge_label: 'IT IS ALL',
+        description: 'Tienda oficial IT IS ALL — streetwear sombrío, confección pesada y prendas exclusivas.',
+        style_tag: 'DARK / GÓTICO' as const,
+        accent_preset: 'dark_crimson' as const,
+        commission_bps: 0,
+        shipping_fee_cents: 1200000,
+        settlement_cycle: 'direct' as const,
+        logistics_mode: 'LOGISTICA_PROPIA' as const,
+        is_active: true
+      };
+
+      const firstInsert = await client
+        .from('stores')
+        .insert({ ...basePayload, is_own_store: true })
+        .select(STORE_COLUMNS)
+        .single();
+
+      let insertedData: StoreRow | null = (firstInsert.data as StoreRow | null) ?? null;
+      let insertError: unknown = firstInsert.error;
+
+      if (firstInsert.error && String(firstInsert.error.message ?? '').includes('is_own_store')) {
+        const legacyInsert = await client
+          .from('stores')
+          .insert(basePayload)
+          .select(STORE_COLUMNS_LEGACY)
+          .single();
+        insertedData = (legacyInsert.data as StoreRow | null) ?? null;
+        insertError = legacyInsert.error;
+      }
+
+      if (insertError || !insertedData) throw insertError ?? new Error('No se recibió respuesta al crear la tienda oficial.');
+
+      const created = mapStoreRow(insertedData);
+      this.successNotice.set('Tu tienda oficial "IT IS ALL" quedó activa (0% comisión). Ya puedes subir tus prendas.');
+      await this.loadAll();
+      return created;
+    } catch (err) {
+      this.error.set(extractSupabaseError(err, 'No se pudo activar la tienda oficial IT IS ALL.'));
+      return null;
+    } finally {
       this.busy.set(false);
-      return;
     }
-    if (adminPassword.length < 8) {
-      this.error.set('La contraseña de la tienda debe tener al menos 8 caracteres.');
+  }
+
+  /**
+   * Crea una tienda propia (operada por SuperAdmin) o una tienda aliada con su usuario `store_admin` real en Supabase Auth.
+   */
+  async createStore(input: CreateStoreInput): Promise<boolean> {
+    this.busy.set(true);
+    this.error.set(null);
+    this.successNotice.set(null);
+
+    const cleanName = input.name.trim();
+    if (!cleanName) {
+      this.error.set('Ingresa el nombre comercial de la tienda.');
       this.busy.set(false);
-      return;
+      return false;
     }
 
-    const cleanSlug = slugifyStoreName(input.name);
+    const cleanSlug = slugifyStoreName(cleanName);
     const active = input.isActive !== false;
-    const commissionBps = Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100);
+    const isOwn = input.isOwnStore === true;
+    const commissionBps = isOwn ? 0 : Math.round(Math.max(0, Math.min(50, input.commissionPct)) * 100);
     const shippingFeeCents = Math.round(Math.max(0, input.shippingFeeCop) * 100);
     const logisticsMode = input.logisticsMode ?? 'LOGISTICA_PROPIA';
 
     try {
       const client = await this.supabase.getClient();
 
-      // 1. Intentar Edge Function oficial (supabase.auth.admin.createUser)
-      const fnRes = await client.functions.invoke('create-store-with-admin', {
-        body: {
-          store: {
-            slug: cleanSlug,
-            name: input.name.trim(),
-            badge_label: input.badgeLabel?.trim() || null,
-            description: input.description?.trim() || null,
-            style_tag: input.styleTag,
-            accent_preset: input.accentPreset,
-            commission_bps: commissionBps,
-            shipping_fee_cents: shippingFeeCents,
-            settlement_cycle: input.settlementCycle,
-            logistics_mode: logisticsMode,
-            logo_url: input.logoUrl?.trim() || null,
-            banner_url: input.bannerUrl?.trim() || null,
-            is_active: active
-          },
-          adminEmail,
-          adminPassword
-        }
-      });
+      // Tienda propia operada por el SuperAdmin (no necesita crear otro usuario en auth.users)
+      if (isOwn) {
+        const basePayload = {
+          slug: cleanSlug,
+          name: cleanName,
+          badge_label: input.badgeLabel?.trim() || null,
+          description: input.description?.trim() || null,
+          style_tag: input.styleTag,
+          accent_preset: input.accentPreset,
+          commission_bps: commissionBps,
+          shipping_fee_cents: shippingFeeCents,
+          settlement_cycle: input.settlementCycle,
+          logistics_mode: logisticsMode,
+          logo_url: input.logoUrl?.trim() || null,
+          banner_url: input.bannerUrl?.trim() || null,
+          is_active: active
+        };
 
-      if (!fnRes.error) {
-        this.successNotice.set(`Tienda "${input.name.trim()}" creada con acceso real para ${adminEmail}.`);
+        let insertRes = await client.from('stores').insert({ ...basePayload, is_own_store: true });
+        if (insertRes.error && String(insertRes.error.message ?? '').includes('is_own_store')) {
+          insertRes = await client.from('stores').insert(basePayload);
+        }
+        if (insertRes.error) throw insertRes.error;
+
+        this.successNotice.set(`Tienda propia "${cleanName}" creada. Ya puedes montar tus prendas desde Mi Tienda.`);
         await this.loadAll();
-        return;
+        return true;
+      }
+
+      // Tienda aliada: requiere correo y contraseña real para su administrador
+      const adminEmail = (input.adminEmail ?? '').trim().toLowerCase();
+      const adminPassword = input.adminPassword ?? '';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adminEmail)) {
+        this.error.set('Ingresa un correo electrónico válido para el administrador de la tienda.');
+        return false;
+      }
+      if (adminPassword.length < 8) {
+        this.error.set('La contraseña de la tienda debe tener al menos 8 caracteres.');
+        return false;
+      }
+
+      // 1. Intentar Edge Function oficial (supabase.auth.admin.createUser)
+      try {
+        const fnRes = await client.functions.invoke('create-store-with-admin', {
+          body: {
+            store: {
+              slug: cleanSlug,
+              name: cleanName,
+              badge_label: input.badgeLabel?.trim() || null,
+              description: input.description?.trim() || null,
+              style_tag: input.styleTag,
+              accent_preset: input.accentPreset,
+              commission_bps: commissionBps,
+              shipping_fee_cents: shippingFeeCents,
+              settlement_cycle: input.settlementCycle,
+              logistics_mode: logisticsMode,
+              logo_url: input.logoUrl?.trim() || null,
+              banner_url: input.bannerUrl?.trim() || null,
+              is_active: active
+            },
+            adminEmail,
+            adminPassword
+          }
+        });
+
+        if (!fnRes.error) {
+          this.successNotice.set(`Tienda "${cleanName}" creada con acceso real para ${adminEmail}.`);
+          await this.loadAll();
+          return true;
+        }
+      } catch {
+        // Si la Edge Function no está desplegada aún, continuamos con el RPC transaccional
       }
 
       // 2. Fallback transaccional en PostgreSQL (`super_admin_create_store_with_user`)
       const { error: rpcErr } = await client.rpc('super_admin_create_store_with_user', {
         p_slug: cleanSlug,
-        p_name: input.name.trim(),
+        p_name: cleanName,
         p_badge_label: input.badgeLabel?.trim() || null,
         p_description: input.description?.trim() || null,
         p_style_tag: input.styleTag,
@@ -216,18 +338,21 @@ export class SuperAdminService {
 
       if (rpcErr) throw rpcErr;
 
-      this.successNotice.set(`Tienda "${input.name.trim()}" creada con acceso real para ${adminEmail}.`);
+      this.successNotice.set(`Tienda "${cleanName}" creada con acceso real para ${adminEmail}.`);
       await this.loadAll();
+      return true;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo crear la tienda.');
+      this.error.set(extractSupabaseError(err, 'No se pudo crear la tienda.'));
+      return false;
     } finally {
       this.busy.set(false);
     }
   }
 
-  async updateStore(storeId: string, input: CreateStoreInput): Promise<void> {
+  async updateStore(storeId: string, input: CreateStoreInput): Promise<boolean> {
     this.busy.set(true);
     this.error.set(null);
+    this.successNotice.set(null);
     const nextActive = input.isActive !== false;
 
     try {
@@ -257,9 +382,12 @@ export class SuperAdminService {
       });
       if (cascadeErr) throw cascadeErr;
 
+      this.successNotice.set(`Cambios guardados para "${input.name.trim()}".`);
       await this.loadAll();
+      return true;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar la tienda.');
+      this.error.set(extractSupabaseError(err, 'No se pudo actualizar la tienda.'));
+      return false;
     } finally {
       this.busy.set(false);
     }
@@ -273,7 +401,7 @@ export class SuperAdminService {
       p_is_active: nextActive
     });
     if (error) {
-      this.error.set(error.message);
+      this.error.set(extractSupabaseError(error, 'No se pudo cambiar el estado de la tienda.'));
       return;
     }
     this.stores.update((list) =>
@@ -291,7 +419,7 @@ export class SuperAdminService {
       if (error) throw error;
       await this.loadAll();
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Error confirmando venta.');
+      this.error.set(extractSupabaseError(err, 'Error confirmando venta.'));
     } finally {
       this.busy.set(false);
     }
@@ -309,7 +437,7 @@ export class SuperAdminService {
       if (error) throw error;
       await this.loadAll();
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar el estado del pedido.');
+      this.error.set(extractSupabaseError(err, 'No se pudo actualizar el estado del pedido.'));
     } finally {
       this.busy.set(false);
     }
@@ -329,7 +457,7 @@ export class SuperAdminService {
         list.map((o) => (o.id === orderId ? { ...o, logistics_mode: logisticsMode } : o))
       );
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo cambiar la modalidad logística.');
+      this.error.set(extractSupabaseError(err, 'No se pudo cambiar la modalidad logística.'));
     } finally {
       this.busy.set(false);
     }
@@ -353,7 +481,7 @@ export class SuperAdminService {
       if (error) throw error;
       await this.loadAll();
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Error generando liquidación.');
+      this.error.set(extractSupabaseError(err, 'Error generando liquidación.'));
     } finally {
       this.busy.set(false);
     }
@@ -367,7 +495,7 @@ export class SuperAdminService {
       .update({ status: 'PAGADO', paid_at: paidAt })
       .eq('id', settlementId);
     if (error) {
-      this.error.set(error.message);
+      this.error.set(extractSupabaseError(error, 'No se pudo marcar el lote como pagado.'));
       return;
     }
     this.settlements.update((list) =>

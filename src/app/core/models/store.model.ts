@@ -60,6 +60,7 @@ export interface StoreRow {
   shipping_fee_cents: number;
   settlement_cycle: SettlementCycle;
   logistics_mode?: LogisticsMode;
+  is_own_store?: boolean;
   is_active: boolean;
   created_at: string;
 }
@@ -78,6 +79,7 @@ export interface StoreProfile {
   shippingFeeCents: number;
   settlementCycle: SettlementCycle;
   logisticsMode: LogisticsMode;
+  isOwnStore: boolean;
   isActive: boolean;
 }
 
@@ -122,8 +124,46 @@ export function mapStoreRow(row: StoreRow): StoreProfile {
     shippingFeeCents: Number(row.shipping_fee_cents ?? 0),
     settlementCycle: row.settlement_cycle ?? 'weekly',
     logisticsMode: row.logistics_mode === 'LOGISTICA_TIENDA' ? 'LOGISTICA_TIENDA' : 'LOGISTICA_PROPIA',
+    isOwnStore: row.is_own_store === true || row.slug === 'it-is-all',
     isActive: row.is_active !== false
   };
+}
+
+/** Extrae el mensaje real de errores de PostgREST / Supabase (que son objetos planos, no instanceof Error). */
+export function extractSupabaseError(err: unknown, fallback: string): string {
+  let raw = '';
+  let code = '';
+  let details = '';
+
+  if (err instanceof Error) {
+    raw = err.message;
+  } else if (err && typeof err === 'object') {
+    const obj = err as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    if (typeof obj.message === 'string') raw = obj.message;
+    if (typeof obj.details === 'string') details = obj.details;
+    if (typeof obj.code === 'string') code = obj.code;
+  } else if (typeof err === 'string') {
+    raw = err;
+  }
+
+  const lower = `${raw} ${details} ${code}`.toLowerCase();
+  if (lower.includes('could not find the function') || code === 'PGRST202') {
+    return 'Falta ejecutar el SQL actualizado (supabase/migrations/20261224_multitenant_logistics.sql) en Supabase SQL Editor para habilitar esta función.';
+  }
+  if (lower.includes('could not find the table') || code === '42P01') {
+    return 'Las tablas multi-tienda aún no existen en Supabase. Ejecuta supabase/migrations/20261224_multitenant_logistics.sql en el SQL Editor.';
+  }
+  if (code === '42501' || lower.includes('row-level security')) {
+    return `Permiso denegado por RLS (${raw || code}). Verifica que tu usuario tenga role = "super_admin" en app_metadata.`;
+  }
+  if (code === '23505' || lower.includes('duplicate key')) {
+    return `Ya existe un registro con ese nombre/identificador o correo (${raw || details}).`;
+  }
+
+  if (raw) {
+    return details && !raw.includes(details) ? `${raw} (${details})` : raw;
+  }
+  return fallback;
 }
 
 /** Genera un identificador interno de URL a partir del nombre de la tienda. */

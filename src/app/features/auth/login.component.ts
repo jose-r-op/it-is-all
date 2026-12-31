@@ -100,23 +100,57 @@ export class LoginComponent {
   readonly errorMsg = signal<string | null>(null);
 
   async submit(): Promise<void> {
-    this.loading.set(true);
-    this.errorMsg.set(null);
-
-    const { role, error } = await this.supabase.signIn(this.email.trim(), this.password);
-    this.loading.set(false);
-
-    if (error) {
-      this.errorMsg.set(error);
+    const cleanEmail = this.email.trim().toLowerCase();
+    if (!cleanEmail || !this.password) {
+      this.errorMsg.set('Ingresa tu correo electrónico y contraseña.');
       return;
     }
 
-    if (role === 'super_admin') {
-      await this.router.navigate(['/super-admin']);
-    } else if (role === 'store_admin') {
-      await this.router.navigate(['/tienda-admin']);
-    } else {
-      this.errorMsg.set('Tu usuario no tiene un rol administrativo asignado en app_metadata.role.');
+    this.loading.set(true);
+    this.errorMsg.set(null);
+
+    try {
+      const { role, error } = await this.supabase.signIn(cleanEmail, this.password);
+
+      if (error) {
+        this.errorMsg.set(this.formatAuthError(error));
+        return;
+      }
+
+      if (role === 'super_admin') {
+        await this.router.navigate(['/super-admin']);
+        if (!this.router.url.startsWith('/super-admin')) {
+          this.errorMsg.set('La sesión inició como super_admin, pero roleGuard redirigió de vuelta. Verifica getUser() en consola.');
+        }
+      } else if (role === 'store_admin') {
+        await this.router.navigate(['/tienda-admin']);
+        if (!this.router.url.startsWith('/tienda-admin')) {
+          this.errorMsg.set('La sesión inició como store_admin, pero roleGuard redirigió de vuelta.');
+        }
+      } else {
+        this.errorMsg.set(
+          `Tu usuario inició sesión, pero app_metadata.role es "${String(role)}" (se requiere "super_admin" o "store_admin").`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error de red al conectar con Supabase Auth.';
+      this.errorMsg.set(this.formatAuthError(msg));
+    } finally {
+      this.loading.set(false);
     }
+  }
+
+  private formatAuthError(raw: string): string {
+    const lower = raw.toLowerCase();
+    if (lower.includes('database error querying schema')) {
+      return `Error interno en auth.users (${raw}). Borra el usuario y créalo desde Supabase → Authentication → Users.`;
+    }
+    if (lower.includes('invalid login credentials')) {
+      return `Correo o contraseña incorrectos (${raw}). Verifica el correo/clave y que el proyecto Supabase sea jqzhqoutbgcttmbyklan.`;
+    }
+    if (lower.includes('email not confirmed')) {
+      return `Correo sin confirmar (${raw}). Activa "Auto Confirm User" en Supabase → Authentication → Users.`;
+    }
+    return raw;
   }
 }

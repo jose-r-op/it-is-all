@@ -9,6 +9,7 @@ import {
   StockType,
   StoreProfile,
   StoreRow,
+  extractSupabaseError,
   mapStoreRow
 } from '../models/store.model';
 import { MediaCompressionService } from './media-compression.service';
@@ -197,7 +198,7 @@ export class StoreAdminService {
       this.orders.set((ordersRes.data ?? []) as StoreOrderRow[]);
       this.settlements.set((settlementsRes.data ?? []) as StoreSettlementRow[]);
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Error cargando datos de la tienda.');
+      this.error.set(extractSupabaseError(err, 'Error cargando datos de la tienda.'));
     } finally {
       this.loading.set(false);
     }
@@ -395,7 +396,7 @@ export class StoreAdminService {
         list.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
       );
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar el pedido particular.');
+      this.error.set(extractSupabaseError(err, 'No se pudo actualizar el pedido particular.'));
     } finally {
       this.saving.set(false);
     }
@@ -419,7 +420,7 @@ export class StoreAdminService {
       }
       this.storeProfile.update((p) => (p ? { ...p, badgeLabel: clean } : p));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'No se pudo actualizar la etiqueta de la tienda.');
+      this.error.set(extractSupabaseError(err, 'No se pudo actualizar la etiqueta de la tienda.'));
     } finally {
       this.saving.set(false);
     }
@@ -476,7 +477,7 @@ export class StoreAdminService {
       await this.loadDashboard(sid);
       return productPayload.length;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Error importando el archivo.');
+      this.error.set(extractSupabaseError(err, 'Error importando el archivo.'));
       throw err;
     } finally {
       this.saving.set(false);

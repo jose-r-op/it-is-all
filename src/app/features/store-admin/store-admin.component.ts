@@ -11,13 +11,14 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { ProductCategory, StockType, accentHexForPreset } from '../../core/models/store.model';
+import { ProductCategory, StockType, accentHexForPreset, extractSupabaseError } from '../../core/models/store.model';
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { MediaCompressionService } from '../../core/services/media-compression.service';
 import { CsvImportProductRow, StoreAdminService } from '../../core/services/store-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
 
 type AdminTab = 'catalog' | 'orders' | 'finance';
+type FinancePeriod = 'all' | '7d' | '30d' | 'month';
 
 const VALID_CATEGORIES: ReadonlySet<ProductCategory> = new Set([
   'ropa',
@@ -80,7 +81,8 @@ function normalizeCategory(raw: string): ProductCategory {
   imports: [FormsModule, RouterLink, PricePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="min-h-screen bg-dark-deep text-zinc-100 p-4 sm:p-6 max-w-6xl mx-auto">
+    <section [class]="embedded() ? 'text-zinc-100' : 'min-h-screen bg-dark-deep text-zinc-100 p-4 sm:p-6 max-w-6xl mx-auto'">
+      @if (!embedded()) {
       <header class="border-b border-dark-border pb-4 mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <p class="text-[11px] font-mono uppercase tracking-widest text-zinc-400">
@@ -109,6 +111,7 @@ function normalizeCategory(raw: string): ProductCategory {
           </button>
         </div>
       </header>
+      }
 
       <!-- Tabs -->
       <nav class="flex gap-2 mb-6 border-b border-dark-border pb-3">
@@ -145,8 +148,14 @@ function normalizeCategory(raw: string): ProductCategory {
       }
 
       @if (formError()) {
-        <div class="mb-6 rounded border border-crimson/40 bg-crimson/10 p-3 text-xs font-mono text-crimson">
+        <div class="mb-6 rounded border border-crimson/40 bg-crimson/10 p-3 text-xs font-mono text-crimson" role="alert">
           {{ formError() }}
+        </div>
+      }
+
+      @if (productSuccessMsg()) {
+        <div class="mb-6 rounded border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs font-mono text-emerald-300">
+          {{ productSuccessMsg() }}
         </div>
       }
 
@@ -574,36 +583,238 @@ function normalizeCategory(raw: string): ProductCategory {
           }
         </div>
       } @else {
-        <div class="grid gap-4 md:grid-cols-3 mb-6">
-          <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-            <p class="text-[11px] font-mono uppercase text-zinc-400">Ventas Confirmadas</p>
-            <p class="mt-1 text-xl font-bold text-white">{{ (summary().grossCents / 100) | price }}</p>
+        <!-- Selector de periodo para estadísticas -->
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dark-border bg-dark-card p-4">
+          <div>
+            <p class="text-xs font-mono uppercase tracking-wider text-white">Estado de Cuenta &amp; Estadísticas de Ganancia</p>
+            <p class="text-[11px] text-zinc-400 mt-0.5">
+              Comparativa en tiempo real entre la ganancia neta de la tienda y la ganancia de la plataforma.
+            </p>
           </div>
-          <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-            <p class="text-[11px] font-mono uppercase text-zinc-400">Comisión Plataforma</p>
-            <p class="mt-1 text-xl font-bold text-zinc-300">{{ (summary().commissionCents / 100) | price }}</p>
-            <p class="mt-1 text-[10px] font-mono text-zinc-500">Envío cobrado al cliente: {{ (summary().shippingCents / 100) | price }}</p>
-          </div>
-          <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-            <p class="text-[11px] font-mono uppercase text-zinc-400">Neto a Favor</p>
-            <p class="mt-1 text-xl font-bold text-emerald-400">{{ (summary().netCents / 100) | price }}</p>
+          <div class="flex flex-wrap gap-1.5" role="group" aria-label="Periodo de estadísticas">
+            @for (p of financePeriods; track p.value) {
+              <button
+                type="button"
+                (click)="financePeriod.set(p.value)"
+                class="px-2.5 py-1 text-[11px] font-mono uppercase rounded border transition"
+                [class]="financePeriod() === p.value ? 'bg-white text-black border-white font-bold' : 'bg-dark-surface text-zinc-400 border-dark-border hover:text-white'"
+              >
+                {{ p.label }}
+              </button>
+            }
           </div>
         </div>
 
+        <!-- KPIs principales -->
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
+          <div class="rounded-lg border border-dark-border bg-dark-card p-4 space-y-1">
+            <p class="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Ventas Confirmadas</p>
+            <p class="text-xl font-mono font-bold text-white">{{ (financeStats().grossCents / 100) | price }}</p>
+            <p class="text-[11px] font-mono text-zinc-400">
+              {{ financeStats().confirmedCount }} venta(s) · Ticket prom: {{ (financeStats().avgTicketCents / 100) | price }}
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-emerald-300">Ganancia Tienda (Neto)</p>
+              <span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-emerald-300">
+                {{ financeStats().storeSharePct }}%
+              </span>
+            </div>
+            <p class="text-xl font-mono font-bold text-emerald-400">{{ (financeStats().storeNetCents / 100) | price }}</p>
+            <p class="text-[11px] font-mono text-zinc-400">
+              @if (admin.storeProfile()?.isOwnStore) {
+                Tienda oficial propia (0% comisión)
+              } @else {
+                Transferido: {{ (financeStats().paidSettlementsCents / 100) | price }} · Pend: {{ (financeStats().pendingBalanceCents / 100) | price }}
+              }
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-crimson/35 bg-crimson/5 p-4 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-[10px] font-mono uppercase tracking-wider text-crimson">Mi Ganancia (Plataforma)</p>
+              <span class="rounded bg-crimson/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-crimson">
+                {{ financeStats().platformSharePct }}%
+              </span>
+            </div>
+            <p class="text-xl font-mono font-bold text-white">{{ (financeStats().platformTotalCents / 100) | price }}</p>
+            <p class="text-[11px] font-mono text-zinc-400">
+              Comisión: {{ (financeStats().commissionCents / 100) | price }} · Envío propio: {{ (financeStats().ownLogisticsShippingCents / 100) | price }}
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-dark-border bg-dark-card p-4 space-y-1">
+            <p class="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Efectividad &amp; Envíos</p>
+            <p class="text-xl font-mono font-bold text-white">{{ financeStats().deliveryRatePct }}% entregados</p>
+            <p class="text-[11px] font-mono text-zinc-400">
+              {{ financeStats().deliveredCount }} ent. · {{ financeStats().inProgressCount }} en curso · {{ financeStats().cancelledCount }} canc.
+            </p>
+          </div>
+        </div>
+
+        <!-- Gráficos estadísticos ligeros (CSS + barra apilada + tendencia diaria) -->
+        <div class="grid gap-6 lg:grid-cols-12 mb-6">
+          <!-- Reparto de cada venta -->
+          <div class="lg:col-span-5 rounded-lg border border-dark-border bg-dark-card p-5 space-y-4">
+            <div>
+              <h3 class="text-xs font-mono uppercase tracking-wider text-white">Reparto de Ingresos Totales</h3>
+              <p class="text-[11px] text-zinc-400 mt-0.5">
+                Total recaudado (productos + envío cliente): <strong class="text-white">{{ (financeStats().totalCollectedCents / 100) | price }}</strong>
+              </p>
+            </div>
+
+            <!-- Barra apilada proporcional -->
+            <div class="h-4 w-full overflow-hidden rounded-full bg-dark-surface border border-dark-border flex">
+              <div
+                class="h-full bg-emerald-400 transition-all duration-300"
+                [style.width.%]="financeStats().barStorePct"
+                [attr.title]="'Ganancia Tienda: ' + financeStats().barStorePct + '%'"
+              ></div>
+              <div
+                class="h-full bg-[#ff2a4b] transition-all duration-300"
+                [style.width.%]="financeStats().barCommissionPct"
+                [attr.title]="'Comisión Plataforma: ' + financeStats().barCommissionPct + '%'"
+              ></div>
+              <div
+                class="h-full bg-sky-400 transition-all duration-300"
+                [style.width.%]="financeStats().barOwnShippingPct"
+                [attr.title]="'Envío Logística Propia: ' + financeStats().barOwnShippingPct + '%'"
+              ></div>
+              <div
+                class="h-full bg-purple-400 transition-all duration-300"
+                [style.width.%]="financeStats().barStoreShippingPct"
+                [attr.title]="'Envío Logística Tienda: ' + financeStats().barStoreShippingPct + '%'"
+              ></div>
+            </div>
+
+            <!-- Leyenda detallada -->
+            <div class="space-y-2 text-xs font-mono">
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-2 text-zinc-300">
+                  <span class="h-2.5 w-2.5 rounded-sm bg-emerald-400"></span>
+                  Ganancia neta tienda ({{ financeStats().barStorePct }}%)
+                </span>
+                <span class="font-bold text-emerald-400">{{ (financeStats().storeNetCents / 100) | price }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-2 text-zinc-300">
+                  <span class="h-2.5 w-2.5 rounded-sm bg-[#ff2a4b]"></span>
+                  Comisión plataforma ({{ financeStats().barCommissionPct }}%)
+                </span>
+                <span class="font-bold text-white">{{ (financeStats().commissionCents / 100) | price }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-2 text-zinc-300">
+                  <span class="h-2.5 w-2.5 rounded-sm bg-sky-400"></span>
+                  Envíos logística propia ({{ financeStats().barOwnShippingPct }}%)
+                </span>
+                <span class="font-bold text-sky-300">{{ (financeStats().ownLogisticsShippingCents / 100) | price }}</span>
+              </div>
+              @if (financeStats().storeLogisticsShippingCents > 0) {
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-2 text-zinc-300">
+                    <span class="h-2.5 w-2.5 rounded-sm bg-purple-400"></span>
+                    Envíos logística tienda ({{ financeStats().barStoreShippingPct }}%)
+                  </span>
+                  <span class="font-bold text-purple-300">{{ (financeStats().storeLogisticsShippingCents / 100) | price }}</span>
+                </div>
+              }
+            </div>
+
+            <!-- Estado de cobro -->
+            <div class="border-t border-dark-border pt-3 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px] font-mono">
+                <span class="text-zinc-400">Progreso de liquidaciones pagadas</span>
+                <span class="text-white">{{ financeStats().settledPct }}%</span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-dark-surface">
+                <div class="h-full bg-emerald-400 transition-all" [style.width.%]="financeStats().settledPct"></div>
+              </div>
+              <p class="text-[10px] font-mono text-zinc-500">
+                Envío total cobrado al cliente: {{ (financeStats().shippingCents / 100) | price }} · Pendientes sin confirmar: {{ financeStats().pendingOrdersCount }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Tendencia diaria comparativa (últimos 7 días con actividad) -->
+          <div class="lg:col-span-7 rounded-lg border border-dark-border bg-dark-card p-5 flex flex-col justify-between space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-mono uppercase tracking-wider text-white">Evolución Diaria: Tienda vs. Plataforma</h3>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Comparación de ganancia neta por fecha de venta confirmada</p>
+              </div>
+              <div class="flex items-center gap-3 text-[10px] font-mono text-zinc-400">
+                <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-sm bg-emerald-400"></span> Tienda</span>
+                <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-sm bg-[#ff2a4b]"></span> Plataforma</span>
+              </div>
+            </div>
+
+            @if (dailyProfitBars().length > 0) {
+              <div class="grid grid-cols-7 gap-2 items-end h-44 pt-4 border-b border-dark-border pb-2">
+                @for (day of dailyProfitBars(); track day.key) {
+                  <div class="flex flex-col items-center gap-1.5 h-full justify-end">
+                    <div class="flex items-end gap-1 h-32 w-full justify-center">
+                      <div
+                        class="w-3 sm:w-4 rounded-t bg-emerald-400/90 hover:bg-emerald-300 transition-all"
+                        [style.height.%]="day.storeHeightPct"
+                        [attr.title]="day.label + ' · Tienda: $' + (day.storeNetCents / 100).toLocaleString('es-CO')"
+                      ></div>
+                      <div
+                        class="w-3 sm:w-4 rounded-t bg-[#ff2a4b]/90 hover:bg-[#ff4d6a] transition-all"
+                        [style.height.%]="day.platformHeightPct"
+                        [attr.title]="day.label + ' · Plataforma: $' + (day.platformCents / 100).toLocaleString('es-CO')"
+                      ></div>
+                    </div>
+                    <span class="text-[10px] font-mono text-zinc-400">{{ day.label }}</span>
+                  </div>
+                }
+              </div>
+            } @else {
+              <div class="h-40 rounded border border-dashed border-dark-border flex items-center justify-center text-xs font-mono text-zinc-500 text-center px-4">
+                Cuando confirmes ventas en este periodo verás aquí la gráfica comparativa diaria de ganancias.
+              </div>
+            }
+
+            <div class="grid grid-cols-3 gap-2 text-center font-mono">
+              <div class="rounded bg-dark-surface border border-dark-border p-2">
+                <p class="text-[10px] text-zinc-500 uppercase">En proceso</p>
+                <p class="text-xs font-bold text-sky-300 mt-0.5">{{ (financeStats().inProgressGrossCents / 100) | price }}</p>
+              </div>
+              <div class="rounded bg-dark-surface border border-dark-border p-2">
+                <p class="text-[10px] text-zinc-500 uppercase">Entregado</p>
+                <p class="text-xs font-bold text-emerald-400 mt-0.5">{{ (financeStats().deliveredGrossCents / 100) | price }}</p>
+              </div>
+              <div class="rounded bg-dark-surface border border-dark-border p-2">
+                <p class="text-[10px] text-zinc-500 uppercase">Sin confirmar</p>
+                <p class="text-xs font-bold text-amber-300 mt-0.5">{{ (financeStats().pendingGrossCents / 100) | price }}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Historial de Liquidaciones -->
         <div class="space-y-3">
+          <h3 class="text-xs font-mono uppercase tracking-wider text-zinc-300">Historial de Cortes &amp; Liquidaciones</h3>
           @for (st of admin.settlements(); track st.id) {
             <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4 text-xs font-mono">
               <div>
-                <p class="text-white">Corte {{ st.period_start }} → {{ st.period_end }}</p>
-                <p class="text-zinc-400">Bruto: {{ (st.gross_cents / 100) | price }} · Comisión: {{ (st.commission_cents / 100) | price }} · Envío cliente: {{ (st.shipping_cents / 100) | price }}</p>
+                <p class="text-white font-bold">Corte {{ st.period_start }} → {{ st.period_end }}</p>
+                <p class="text-zinc-400">Bruto: {{ (st.gross_cents / 100) | price }} · Comisión plataforma: {{ (st.commission_cents / 100) | price }} · Envío cliente: {{ (st.shipping_cents / 100) | price }}</p>
               </div>
-              <div class="text-right">
-                <p class="text-emerald-400 font-bold">Neto: {{ (st.net_paid_cents / 100) | price }}</p>
-                <p class="text-zinc-400">{{ st.status }}</p>
+              <div class="text-right space-y-1">
+                <p class="text-emerald-400 font-bold">Neto tienda: {{ (st.net_paid_cents / 100) | price }}</p>
+                <span
+                  class="inline-block rounded border px-2 py-0.5 text-[10px] uppercase"
+                  [class]="st.status === 'PAGADO' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-400/40 bg-amber-500/10 text-amber-300'"
+                >
+                  {{ st.status }}
+                </span>
               </div>
             </div>
           } @empty {
-            <div class="rounded-lg border border-dashed border-dark-border p-10 text-center text-xs font-mono text-zinc-500">
+            <div class="rounded-lg border border-dashed border-dark-border p-8 text-center text-xs font-mono text-zinc-500">
               Aún no hay liquidaciones registradas.
             </div>
           }
@@ -619,15 +830,24 @@ export class StoreAdminComponent {
   private readonly router = inject(Router);
 
   readonly queryStoreId = input<string | undefined>(undefined, { alias: 'storeId' });
+  readonly embedded = input<boolean>(false);
 
   readonly imagesInput = viewChild<ElementRef<HTMLInputElement>>('imagesInput');
   readonly videoInput = viewChild<ElementRef<HTMLInputElement>>('videoInput');
   readonly csvInput = viewChild<ElementRef<HTMLInputElement>>('csvInput');
 
   readonly activeTab = signal<AdminTab>('catalog');
+  readonly financePeriod = signal<FinancePeriod>('all');
+  readonly financePeriods: ReadonlyArray<{ value: FinancePeriod; label: string }> = [
+    { value: 'all', label: 'Todo' },
+    { value: '7d', label: '7 días' },
+    { value: '30d', label: '30 días' },
+    { value: 'month', label: 'Este mes' }
+  ];
   readonly selectedImages = signal<File[]>([]);
   readonly selectedVideo = signal<File | null>(null);
   readonly formError = signal<string | null>(null);
+  readonly productSuccessMsg = signal<string | null>(null);
   readonly badgeSavedMsg = signal<string | null>(null);
   readonly csvPreview = signal<CsvImportProductRow[]>([]);
   readonly csvSuccessMsg = signal<string | null>(null);
@@ -649,18 +869,163 @@ export class StoreAdminComponent {
   materialInput = '';
   waterResistance = '5ATM';
 
-  readonly summary = computed(() => {
-    const confirmed = this.admin.orders().filter((o) => o.status !== 'CANCELADO' && o.status !== 'PENDIENTE');
-    return confirmed.reduce(
-      (acc, o) => ({
-        grossCents: acc.grossCents + o.subtotal_cents,
-        commissionCents: acc.commissionCents + o.commission_cents,
-        shippingCents: acc.shippingCents + o.shipping_fee_cents,
-        netCents: acc.netCents + o.net_to_store_cents
-      }),
-      { grossCents: 0, commissionCents: 0, shippingCents: 0, netCents: 0 }
-    );
+  readonly filteredFinanceOrders = computed(() => {
+    const period = this.financePeriod();
+    const list = this.admin.orders();
+    if (period === 'all') return list;
+    const now = Date.now();
+    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+    const cutoff =
+      period === '7d' ? now - 7 * 86400000 : period === '30d' ? now - 30 * 86400000 : startOfMonth;
+    return list.filter((o) => {
+      const ts = Date.parse(o.created_at);
+      return Number.isFinite(ts) ? ts >= cutoff : true;
+    });
   });
+
+  readonly financeStats = computed(() => {
+    const orders = this.filteredFinanceOrders();
+    let grossCents = 0;
+    let commissionCents = 0;
+    let shippingCents = 0;
+    let ownLogisticsShippingCents = 0;
+    let storeLogisticsShippingCents = 0;
+    let storeNetCents = 0;
+    let confirmedCount = 0;
+    let deliveredCount = 0;
+    let inProgressCount = 0;
+    let cancelledCount = 0;
+    let pendingOrdersCount = 0;
+    let deliveredGrossCents = 0;
+    let inProgressGrossCents = 0;
+    let pendingGrossCents = 0;
+
+    for (const o of orders) {
+      if (o.status === 'PENDIENTE') {
+        pendingOrdersCount++;
+        pendingGrossCents += o.subtotal_cents;
+        continue;
+      }
+      if (o.status === 'CANCELADO') {
+        cancelledCount++;
+        continue;
+      }
+
+      confirmedCount++;
+      grossCents += o.subtotal_cents;
+      commissionCents += o.commission_cents;
+      shippingCents += o.shipping_fee_cents;
+      storeNetCents += o.net_to_store_cents;
+
+      if (o.logistics_mode === 'LOGISTICA_TIENDA') {
+        storeLogisticsShippingCents += o.shipping_fee_cents;
+      } else {
+        ownLogisticsShippingCents += o.shipping_fee_cents;
+      }
+
+      if (o.status === 'ENTREGADO') {
+        deliveredCount++;
+        deliveredGrossCents += o.subtotal_cents;
+      } else {
+        inProgressCount++;
+        inProgressGrossCents += o.subtotal_cents;
+      }
+    }
+
+    const platformTotalCents = commissionCents + ownLogisticsShippingCents;
+    const totalCollectedCents = grossCents + shippingCents;
+    const avgTicketCents = confirmedCount > 0 ? Math.round(grossCents / confirmedCount) : 0;
+    const deliveryRatePct = confirmedCount > 0 ? Math.round((deliveredCount / confirmedCount) * 100) : 0;
+    const storeSharePct = grossCents > 0 ? Math.round((storeNetCents / grossCents) * 100) : 0;
+    const platformSharePct =
+      totalCollectedCents > 0 ? Math.round((platformTotalCents / totalCollectedCents) * 100) : 0;
+
+    const barStorePct = totalCollectedCents > 0 ? Math.round((storeNetCents / totalCollectedCents) * 100) : 0;
+    const barCommissionPct = totalCollectedCents > 0 ? Math.round((commissionCents / totalCollectedCents) * 100) : 0;
+    const barOwnShippingPct =
+      totalCollectedCents > 0 ? Math.round((ownLogisticsShippingCents / totalCollectedCents) * 100) : 0;
+    const barStoreShippingPct =
+      totalCollectedCents > 0
+        ? Math.max(0, 100 - barStorePct - barCommissionPct - barOwnShippingPct)
+        : 0;
+
+    const paidSettlementsCents = this.admin
+      .settlements()
+      .filter((s) => s.status === 'PAGADO')
+      .reduce((sum, s) => sum + s.net_paid_cents, 0);
+    const pendingBalanceCents = Math.max(0, storeNetCents - paidSettlementsCents);
+    const settledPct =
+      storeNetCents > 0 ? Math.min(100, Math.round((paidSettlementsCents / storeNetCents) * 100)) : 0;
+
+    return {
+      grossCents,
+      commissionCents,
+      shippingCents,
+      ownLogisticsShippingCents,
+      storeLogisticsShippingCents,
+      storeNetCents,
+      platformTotalCents,
+      totalCollectedCents,
+      avgTicketCents,
+      confirmedCount,
+      deliveredCount,
+      inProgressCount,
+      cancelledCount,
+      pendingOrdersCount,
+      deliveredGrossCents,
+      inProgressGrossCents,
+      pendingGrossCents,
+      deliveryRatePct,
+      storeSharePct,
+      platformSharePct,
+      barStorePct,
+      barCommissionPct,
+      barOwnShippingPct,
+      barStoreShippingPct,
+      paidSettlementsCents,
+      pendingBalanceCents,
+      settledPct
+    };
+  });
+
+  readonly dailyProfitBars = computed(() => {
+    const confirmed = this.filteredFinanceOrders().filter(
+      (o) => o.status !== 'PENDIENTE' && o.status !== 'CANCELADO'
+    );
+    if (!confirmed.length) return [];
+
+    const byDay = new Map<string, { label: string; storeNetCents: number; platformCents: number }>();
+    for (const o of confirmed) {
+      const key = (o.created_at || '').slice(0, 10) || 'sin-fecha';
+      const label = key.length === 10 ? `${key.slice(8, 10)}/${key.slice(5, 7)}` : key;
+      const cur = byDay.get(key) ?? { label, storeNetCents: 0, platformCents: 0 };
+      cur.storeNetCents += o.net_to_store_cents;
+      cur.platformCents +=
+        o.commission_cents + (o.logistics_mode === 'LOGISTICA_TIENDA' ? 0 : o.shipping_fee_cents);
+      byDay.set(key, cur);
+    }
+
+    const last7 = Array.from(byDay.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-7);
+    const maxVal = Math.max(1, ...last7.flatMap(([, v]) => [v.storeNetCents, v.platformCents]));
+
+    return last7.map(([key, v]) => ({
+      key,
+      label: v.label,
+      storeNetCents: v.storeNetCents,
+      platformCents: v.platformCents,
+      storeHeightPct: v.storeNetCents > 0 ? Math.max(8, Math.round((v.storeNetCents / maxVal) * 100)) : 2,
+      platformHeightPct: v.platformCents > 0 ? Math.max(8, Math.round((v.platformCents / maxVal) * 100)) : 2
+    }));
+  });
+
+  readonly summary = computed(() => ({
+    grossCents: this.financeStats().grossCents,
+    commissionCents: this.financeStats().commissionCents,
+    shippingCents: this.financeStats().shippingCents,
+    netCents: this.financeStats().storeNetCents
+  }));
 
   constructor() {
     effect(() => {
@@ -814,7 +1179,7 @@ export class StoreAdminComponent {
       const el = this.csvInput()?.nativeElement;
       if (el) el.value = '';
     } catch (err) {
-      this.formError.set(err instanceof Error ? err.message : 'Error importando CSV.');
+      this.formError.set(extractSupabaseError(err, 'Error importando CSV.'));
     }
   }
 
@@ -864,6 +1229,7 @@ export class StoreAdminComponent {
 
   async submitProduct(): Promise<void> {
     this.formError.set(null);
+    this.productSuccessMsg.set(null);
     if (!this.name.trim()) {
       this.formError.set('El nombre del producto es obligatorio.');
       return;
@@ -877,11 +1243,12 @@ export class StoreAdminComponent {
       return;
     }
 
+    const publishedName = this.name.trim();
     const attributes = this.buildAttributes();
     try {
       await this.admin.createProduct({
         category: this.category,
-        name: this.name,
+        name: publishedName,
         description: this.description,
         priceCop: this.priceCop,
         stock: this.stockType === 'BAJO_PEDIDO' ? 0 : this.stock,
@@ -900,8 +1267,9 @@ export class StoreAdminComponent {
       if (imgEl) imgEl.value = '';
       const vidEl = this.videoInput()?.nativeElement;
       if (vidEl) vidEl.value = '';
+      this.productSuccessMsg.set(`✓ Prenda "${publishedName}" publicada en el catálogo.`);
     } catch (err) {
-      this.formError.set(err instanceof Error ? err.message : 'Error guardando producto.');
+      this.formError.set(extractSupabaseError(err, 'Error guardando producto.'));
     }
   }
 

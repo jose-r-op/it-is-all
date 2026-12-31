@@ -12,9 +12,11 @@ import {
 import { PricePipe } from '../../core/pipes/price.pipe';
 import { SuperAdminService } from '../../core/services/super-admin.service';
 import { SupabaseService } from '../../core/services/supabase.service';
+import { StoreAdminComponent } from '../store-admin/store-admin.component';
 
-type SuperTab = 'stores' | 'orders' | 'sales' | 'settlements';
+type SuperTab = 'my_store' | 'stores' | 'orders' | 'sales' | 'settlements';
 type OrderFilter = 'all' | 'pending' | 'own_logistics' | 'store_logistics' | 'delivered';
+type StatsPeriod = 'all' | '7d' | '30d' | 'month';
 
 interface AccentOption {
   value: StoreAccentPreset;
@@ -43,7 +45,7 @@ const OPERATIVE_CHECKLIST = [
 @Component({
   selector: 'app-super-admin',
   standalone: true,
-  imports: [FormsModule, RouterLink, PricePipe],
+  imports: [FormsModule, RouterLink, PricePipe, StoreAdminComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="min-h-screen bg-dark-deep text-zinc-100 p-4 sm:p-6 max-w-6xl mx-auto">
@@ -208,6 +210,15 @@ const OPERATIVE_CHECKLIST = [
         <div class="flex flex-wrap gap-2">
           <button
             type="button"
+            (click)="activeTab.set('my_store')"
+            class="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'my_store' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-200 border-crimson/40 hover:border-crimson'"
+          >
+            <span class="h-2 w-2 rounded-full bg-[#ff2a4b]"></span>
+            <span>Mi Tienda (IT IS ALL)</span>
+          </button>
+          <button
+            type="button"
             (click)="activeTab.set('stores')"
             class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
             [class]="activeTab() === 'stores' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
@@ -242,15 +253,6 @@ const OPERATIVE_CHECKLIST = [
 
         @if (activeTab() === 'stores') {
           <div class="flex flex-wrap items-center gap-2">
-            @if (superAdmin.stores().length > 0) {
-              <a
-                [routerLink]="['/super-admin/mi-tienda']"
-                [queryParams]="{ storeId: superAdmin.stores()[0].id }"
-                class="px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded border border-white/25 bg-dark-card text-white hover:border-white/60 transition"
-              >
-                Mi Tienda (Catálogo)
-              </a>
-            }
             <button
               type="button"
               (click)="openCreateModal()"
@@ -263,7 +265,7 @@ const OPERATIVE_CHECKLIST = [
       </nav>
 
       @if (superAdmin.error()) {
-        <div class="mb-6 rounded border border-crimson/40 bg-crimson/10 p-3 text-xs font-mono text-crimson">
+        <div class="mb-6 rounded border border-crimson/40 bg-crimson/10 p-3 text-xs font-mono text-crimson" role="alert">
           {{ superAdmin.error() }}
         </div>
       }
@@ -274,7 +276,76 @@ const OPERATIVE_CHECKLIST = [
         </div>
       }
 
-      @if (activeTab() === 'stores') {
+      @if (activeTab() === 'my_store') {
+        @if (managedStore(); as own) {
+          <div class="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-crimson/30 bg-dark-card p-4">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded bg-crimson/20 border border-crimson/40 px-2 py-0.5 text-[10px] font-mono font-bold uppercase text-crimson">
+                  {{ own.isOwnStore ? 'Tienda Oficial Propia · 0% Comisión' : 'Catálogo Administrado' }}
+                </span>
+                <span class="font-display text-base font-bold text-white">{{ own.name }}</span>
+              </div>
+              <p class="text-xs text-zinc-400">
+                Publica aquí tus prendas (Bajo Pedido o En Stock único), fotos WebP, video ≤ 6s o importa desde tu Google Sheet/CSV.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              @if (superAdmin.stores().length > 1) {
+                <select
+                  [value]="own.id"
+                  (change)="selectedManagedStoreId.set($any($event.target).value)"
+                  aria-label="Seleccionar tienda a administrar"
+                  class="rounded bg-dark-surface border border-dark-border px-3 py-1.5 text-xs font-mono text-white"
+                >
+                  @for (st of superAdmin.stores(); track st.id) {
+                    <option [value]="st.id">{{ st.name }}{{ st.isOwnStore ? ' (Propia)' : '' }}</option>
+                  }
+                </select>
+              }
+              <a
+                [routerLink]="['/t', own.slug]"
+                class="px-3 py-1.5 text-xs font-mono uppercase rounded border border-white/25 bg-dark-surface text-white hover:border-white/60 transition"
+              >
+                Ver vitrina pública
+              </a>
+            </div>
+          </div>
+
+          @defer (on immediate) {
+            <app-store-admin [storeId]="own.id" [embedded]="true" />
+          } @placeholder {
+            <div class="rounded-lg border border-dark-border bg-dark-card p-8 text-center text-xs font-mono text-zinc-400">
+              Cargando módulo de tu tienda...
+            </div>
+          }
+        } @else {
+          <div class="rounded-xl border border-crimson/30 bg-dark-card p-8 text-center max-w-2xl mx-auto space-y-4">
+            <p class="text-[11px] font-mono uppercase tracking-widest text-crimson">Módulo Tienda Propia del SuperAdmin</p>
+            <h2 class="text-2xl font-display font-bold text-white">Activa tu Tienda Oficial IT IS ALL</h2>
+            <p class="text-sm text-zinc-400 leading-relaxed">
+              Como SuperAdmin puedes operar tu propia tienda oficial <strong>IT IS ALL</strong> (con <strong>0% de comisión</strong> y sin crear otro usuario aparte) para subir tus prendas bajo pedido o en stock único, fotos WebP, videos ≤ 6s e importar precios desde Google Sheets.
+            </p>
+            <div class="flex flex-wrap justify-center gap-3 pt-2">
+              <button
+                type="button"
+                [disabled]="superAdmin.busy()"
+                (click)="activateOwnOfficialStore()"
+                class="px-6 py-3 rounded-lg bg-white text-black text-xs font-mono font-bold uppercase tracking-widest hover:bg-zinc-200 disabled:opacity-50 transition"
+              >
+                {{ superAdmin.busy() ? 'Activando tienda oficial...' : 'Activar Mi Tienda Oficial IT IS ALL' }}
+              </button>
+              <button
+                type="button"
+                (click)="openCreateModal(true)"
+                class="px-5 py-3 rounded-lg border border-white/20 bg-dark-surface text-white text-xs font-mono uppercase hover:border-white/50 transition"
+              >
+                Crear con otro nombre
+              </button>
+            </div>
+          </div>
+        }
+      } @else if (activeTab() === 'stores') {
         <div class="space-y-3">
           @for (st of superAdmin.stores(); track st.id) {
             <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
@@ -286,6 +357,9 @@ const OPERATIVE_CHECKLIST = [
                     [attr.title]="'Acento: ' + accentLabel(st.accentPreset)"
                   ></span>
                   <span class="font-semibold text-sm text-white">{{ st.name }}</span>
+                  @if (st.isOwnStore) {
+                    <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-crimson/40 bg-crimson/15 text-crimson">PROPIA</span>
+                  }
                   <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-dark-surface text-zinc-300">{{ st.styleTag }}</span>
                   <span
                     class="text-[10px] font-mono px-2 py-0.5 rounded border"
@@ -317,13 +391,13 @@ const OPERATIVE_CHECKLIST = [
                     Ver tienda
                   </a>
                 }
-                <a
-                  [routerLink]="['/super-admin/mi-tienda']"
-                  [queryParams]="{ storeId: st.id }"
+                <button
+                  type="button"
+                  (click)="manageStoreCatalog(st.id)"
                   class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition"
                 >
-                  Catálogo
-                </a>
+                  Subir Ropa / Catálogo
+                </button>
                 <button
                   type="button"
                   (click)="openEditModal(st)"
@@ -466,43 +540,172 @@ const OPERATIVE_CHECKLIST = [
           }
         </div>
       } @else if (activeTab() === 'sales') {
-        <div class="space-y-4">
+        <div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dark-border bg-dark-card p-4">
             <div>
-              <p class="text-xs font-mono uppercase tracking-wider text-white">Registro Oficial de Ventas por Tienda</p>
+              <p class="text-xs font-mono uppercase tracking-wider text-white">Estado de Cuenta Global &amp; Estadísticas de Ganancia</p>
               <p class="text-[11px] text-zinc-400 mt-0.5">
-                Cada venta confirmada queda trazada en <code class="text-zinc-200">store_sales</code> con tienda, prendas vendidas, comisión y neto.
+                Analítica consolidada de tu ganancia (tienda propia + comisiones + logística) frente al neto de las tiendas aliadas.
               </p>
             </div>
-            <select
-              [value]="salesStoreFilter()"
-              (change)="salesStoreFilter.set($any($event.target).value)"
-              aria-label="Filtrar ventas por tienda"
-              class="rounded bg-dark-surface border border-dark-border px-3 py-1.5 text-xs font-mono text-white"
-            >
-              <option value="ALL">Todas las tiendas ({{ superAdmin.sales().length }})</option>
-              @for (st of superAdmin.stores(); track st.id) {
-                <option [value]="st.id">{{ st.name }}</option>
-              }
-            </select>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex gap-1" role="group" aria-label="Periodo de estadísticas globales">
+                @for (p of statsPeriods; track p.value) {
+                  <button
+                    type="button"
+                    (click)="salesPeriod.set(p.value)"
+                    class="px-2.5 py-1 text-[11px] font-mono uppercase rounded border transition"
+                    [class]="salesPeriod() === p.value ? 'bg-white text-black border-white font-bold' : 'bg-dark-surface text-zinc-400 border-dark-border hover:text-white'"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+              <select
+                [value]="salesStoreFilter()"
+                (change)="salesStoreFilter.set($any($event.target).value)"
+                aria-label="Filtrar ventas por tienda"
+                class="rounded bg-dark-surface border border-dark-border px-3 py-1.5 text-xs font-mono text-white"
+              >
+                <option value="ALL">Todas las tiendas</option>
+                @for (st of superAdmin.stores(); track st.id) {
+                  <option [value]="st.id">{{ st.name }}{{ st.isOwnStore ? ' (Propia)' : '' }}</option>
+                }
+              </select>
+            </div>
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-3">
-            <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-              <p class="text-[10px] font-mono uppercase text-zinc-400">Ventas Brutas Activas</p>
-              <p class="mt-1 text-lg font-mono font-bold text-white">{{ (salesTotals().grossCents / 100) | price }}</p>
+          <!-- 4 KPI Cards: Mi Ganancia vs Ganancia Tiendas -->
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="rounded-lg border border-dark-border bg-dark-card p-4 space-y-1">
+              <p class="text-[10px] font-mono uppercase text-zinc-400">Volumen Total (GMV)</p>
+              <p class="text-xl font-mono font-bold text-white">{{ (globalProfitStats().grossCents / 100) | price }}</p>
+              <p class="text-[11px] font-mono text-zinc-400">
+                {{ globalProfitStats().salesCount }} venta(s) · Ticket: {{ (globalProfitStats().avgTicketCents / 100) | price }}
+              </p>
             </div>
-            <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-              <p class="text-[10px] font-mono uppercase text-zinc-400">Comisión Plataforma</p>
-              <p class="mt-1 text-lg font-mono font-bold text-emerald-400">{{ (salesTotals().commissionCents / 100) | price }}</p>
+
+            <div class="rounded-lg border border-crimson/40 bg-crimson/5 p-4 space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[10px] font-mono uppercase text-crimson">Mi Ganancia Total</p>
+                <span class="rounded bg-crimson/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-crimson">
+                  {{ globalProfitStats().myProfitSharePct }}%
+                </span>
+              </div>
+              <p class="text-xl font-mono font-bold text-white">{{ (globalProfitStats().myTotalProfitCents / 100) | price }}</p>
+              <p class="text-[10px] font-mono text-zinc-400 leading-snug">
+                Propia: {{ (globalProfitStats().ownStoreNetCents / 100) | price }} · Comis.: {{ (globalProfitStats().allyCommissionCents / 100) | price }} · Env.: {{ (globalProfitStats().ownLogisticsShippingCents / 100) | price }}
+              </p>
             </div>
-            <div class="rounded-lg border border-dark-border bg-dark-card p-4">
-              <p class="text-[10px] font-mono uppercase text-zinc-400">Neto a Tiendas</p>
-              <p class="mt-1 text-lg font-mono font-bold text-zinc-100">{{ (salesTotals().netCents / 100) | price }}</p>
+
+            <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[10px] font-mono uppercase text-emerald-300">Ganancia Tiendas Aliadas</p>
+                <span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-emerald-300">
+                  {{ globalProfitStats().alliesSharePct }}%
+                </span>
+              </div>
+              <p class="text-xl font-mono font-bold text-emerald-400">{{ (globalProfitStats().alliesNetCents / 100) | price }}</p>
+              <p class="text-[10px] font-mono text-zinc-400">
+                Pagado: {{ (globalProfitStats().paidSettlementsCents / 100) | price }} · Por transferir: {{ (globalProfitStats().unpaidAlliesCents / 100) | price }}
+              </p>
+            </div>
+
+            <div class="rounded-lg border border-dark-border bg-dark-card p-4 space-y-1">
+              <p class="text-[10px] font-mono uppercase text-zinc-400">Desempeño Logístico</p>
+              <p class="text-xl font-mono font-bold text-white">{{ globalProfitStats().deliveredPct }}% entregadas</p>
+              <p class="text-[10px] font-mono text-zinc-400">
+                Propia: {{ globalProfitStats().ownLogisticsCount }} · Tienda: {{ globalProfitStats().storeLogisticsCount }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Distribución visual + Ranking por tienda -->
+          <div class="grid gap-5 lg:grid-cols-12">
+            <div class="lg:col-span-5 rounded-lg border border-dark-border bg-dark-card p-5 space-y-4">
+              <div>
+                <h3 class="text-xs font-mono uppercase tracking-wider text-white">Reparto Global del Recaudo</h3>
+                <p class="text-[11px] text-zinc-400 mt-0.5">
+                  Total recaudado (ventas + envíos): <strong class="text-white">{{ (globalProfitStats().totalCollectedCents / 100) | price }}</strong>
+                </p>
+              </div>
+
+              <div class="h-4 w-full overflow-hidden rounded-full bg-dark-surface border border-dark-border flex">
+                <div class="h-full bg-[#ff2a4b] transition-all" [style.width.%]="globalProfitStats().barMyOwnStorePct" title="Tu Tienda Propia"></div>
+                <div class="h-full bg-amber-400 transition-all" [style.width.%]="globalProfitStats().barMyCommissionsPct" title="Tus Comisiones"></div>
+                <div class="h-full bg-sky-400 transition-all" [style.width.%]="globalProfitStats().barMyShippingPct" title="Tus Envíos Propios"></div>
+                <div class="h-full bg-emerald-400 transition-all" [style.width.%]="globalProfitStats().barAlliesNetPct" title="Neto Tiendas Aliadas"></div>
+              </div>
+
+              <div class="space-y-2 text-xs font-mono">
+                <div class="flex items-center justify-between">
+                  <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-[#ff2a4b]"></span> Mi tienda propia ({{ globalProfitStats().barMyOwnStorePct }}%)</span>
+                  <span class="font-bold text-white">{{ (globalProfitStats().ownStoreNetCents / 100) | price }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-amber-400"></span> Comisiones aliadas ({{ globalProfitStats().barMyCommissionsPct }}%)</span>
+                  <span class="font-bold text-amber-300">{{ (globalProfitStats().allyCommissionCents / 100) | price }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-sky-400"></span> Envíos logística propia ({{ globalProfitStats().barMyShippingPct }}%)</span>
+                  <span class="font-bold text-sky-300">{{ (globalProfitStats().ownLogisticsShippingCents / 100) | price }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="inline-flex items-center gap-2 text-zinc-300"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-400"></span> Neto tiendas aliadas ({{ globalProfitStats().barAlliesNetPct }}%)</span>
+                  <span class="font-bold text-emerald-400">{{ (globalProfitStats().alliesNetCents / 100) | price }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Ranking comparativo por tienda -->
+            <div class="lg:col-span-7 rounded-lg border border-dark-border bg-dark-card p-5 space-y-3">
+              <div>
+                <h3 class="text-xs font-mono uppercase tracking-wider text-white">Rendimiento por Tienda (Ganancia Tienda vs. Mi Ganancia)</h3>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Comparativa directa de facturación, utilidad de cada tienda y lo que te deja a ti</p>
+              </div>
+
+              <div class="space-y-3">
+                @for (row of storeProfitBreakdown(); track row.storeId) {
+                  <div class="rounded-lg border border-dark-border bg-dark-surface p-3 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs font-mono font-bold text-white">{{ row.storeName }}</span>
+                        <span
+                          class="rounded px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase"
+                          [class]="row.isOwnStore ? 'bg-crimson/20 text-crimson' : 'bg-white/10 text-zinc-300'"
+                        >
+                          {{ row.isOwnStore ? 'PROPIA' : 'ALIADA' }}
+                        </span>
+                        <span class="text-[10px] font-mono text-zinc-400">{{ row.count }} venta(s)</span>
+                      </div>
+                      <span class="text-xs font-mono font-bold text-white">{{ (row.grossCents / 100) | price }}</span>
+                    </div>
+
+                    <div class="h-2 w-full overflow-hidden rounded-full bg-dark-deep flex">
+                      <div class="h-full bg-emerald-400" [style.width.%]="row.storeBarPct" title="Ganancia tienda"></div>
+                      <div class="h-full bg-[#ff2a4b]" [style.width.%]="row.myBarPct" title="Mi ganancia"></div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                      <span class="text-emerald-400">
+                        {{ row.isOwnStore ? '100% Tienda Propia:' : 'Ganancia tienda:' }} {{ (row.storeNetCents / 100) | price }}
+                      </span>
+                      <span class="text-crimson font-bold">
+                        Mi ganancia: {{ (row.myProfitCents / 100) | price }}
+                      </span>
+                    </div>
+                  </div>
+                } @empty {
+                  <div class="rounded border border-dashed border-dark-border p-8 text-center text-xs font-mono text-zinc-500">
+                    Cuando confirmes ventas verás aquí el ranking y comparativa de ganancia por cada tienda.
+                  </div>
+                }
+              </div>
             </div>
           </div>
 
           <div class="space-y-3">
+            <h3 class="text-xs font-mono uppercase tracking-wider text-zinc-300">Detalle de Ventas Confirmadas ({{ filteredSales().length }})</h3>
             @for (sale of filteredSales(); track sale.id) {
               <div class="rounded-lg border border-dark-border bg-dark-card p-4 space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -542,7 +745,7 @@ const OPERATIVE_CHECKLIST = [
               </div>
             } @empty {
               <div class="rounded-lg border border-dashed border-dark-border p-10 text-center text-xs font-mono text-zinc-500">
-                Aún no hay ventas confirmadas registradas en <code>store_sales</code>. Cuando confirmes un pedido aparecerá aquí con su tienda y detalle.
+                Aún no hay ventas confirmadas en este filtro. Cuando confirmes un pedido aparecerá aquí con su tienda y detalle.
               </div>
             }
           </div>
@@ -671,7 +874,42 @@ const OPERATIVE_CHECKLIST = [
               </div>
             }
 
-            <form (ngSubmit)="submitStore()" class="space-y-5">
+            <!-- Alerta de error visible DENTRO del modal -->
+            @if (modalError() || superAdmin.error()) {
+              <div class="mb-5 rounded-lg border border-crimson/50 bg-crimson/15 p-3.5 text-xs font-mono text-crimson space-y-1" role="alert">
+                <p class="font-bold uppercase">No se pudo guardar la tienda</p>
+                <p class="text-zinc-100">{{ modalError() || superAdmin.error() }}</p>
+              </div>
+            }
+
+            <form (ngSubmit)="submitStore()" novalidate class="space-y-5">
+              <!-- Tipo de administración (solo al crear) -->
+              @if (!editingStoreId()) {
+                <div class="space-y-2 rounded-lg border border-dark-border bg-dark-card p-4">
+                  <p class="text-[11px] font-mono uppercase tracking-wider text-white">0. ¿Quién administrará esta tienda?</p>
+                  <div class="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      (click)="selectStoreOwnership(false)"
+                      class="rounded-lg border p-3 text-left transition"
+                      [class]="!isOwnStore ? 'border-emerald-400 bg-emerald-500/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                    >
+                      <p class="text-xs font-mono font-bold text-white">Tienda Aliada (Tercero)</p>
+                      <p class="mt-0.5 text-[11px] text-zinc-400">Crea correo y contraseña propios en Supabase Auth para el dueño de esa tienda.</p>
+                    </button>
+                    <button
+                      type="button"
+                      (click)="selectStoreOwnership(true)"
+                      class="rounded-lg border p-3 text-left transition"
+                      [class]="isOwnStore ? 'border-crimson bg-crimson/10' : 'border-dark-border bg-dark-surface hover:border-white/30'"
+                    >
+                      <p class="text-xs font-mono font-bold text-white">Tienda Propia (Operada por mí)</p>
+                      <p class="mt-0.5 text-[11px] text-zinc-400">0% comisión. La administras directo con tu cuenta SuperAdmin sin crear otro usuario.</p>
+                    </button>
+                  </div>
+                </div>
+              }
+
               <!-- Paso 1: Identidad -->
               <div class="space-y-3 rounded-lg border border-dark-border bg-dark-card p-4">
                 <p class="text-[11px] font-mono uppercase tracking-wider text-white">1. Identidad de la tienda</p>
@@ -736,7 +974,7 @@ const OPERATIVE_CHECKLIST = [
                     <label class="block text-[11px] font-mono text-zinc-300 mb-1">URL Logo (Opcional)</label>
                     <input
                       name="logoUrl"
-                      type="url"
+                      type="text"
                       [(ngModel)]="logoUrl"
                       (ngModelChange)="markDirty()"
                       placeholder="https://..."
@@ -747,7 +985,7 @@ const OPERATIVE_CHECKLIST = [
                     <label class="block text-[11px] font-mono text-zinc-300 mb-1">URL Banner (Opcional)</label>
                     <input
                       name="bannerUrl"
-                      type="url"
+                      type="text"
                       [(ngModel)]="bannerUrl"
                       (ngModelChange)="markDirty()"
                       placeholder="https://..."
@@ -875,8 +1113,8 @@ const OPERATIVE_CHECKLIST = [
                 </details>
               </div>
 
-              <!-- Paso 4: Credenciales reales de acceso (solo al crear tienda nueva) -->
-              @if (!editingStoreId()) {
+              <!-- Paso 4: Credenciales reales de acceso (solo al crear tienda aliada) -->
+              @if (!editingStoreId() && !isOwnStore) {
                 <div class="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
                   <div>
                     <p class="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
@@ -956,6 +1194,12 @@ const OPERATIVE_CHECKLIST = [
                 </label>
               </div>
 
+              @if (modalError() || superAdmin.error()) {
+                <div class="rounded-lg border border-crimson/50 bg-crimson/15 p-3 text-xs font-mono text-zinc-100" role="alert">
+                  <span class="text-crimson font-bold">⚠ Error:</span> {{ modalError() || superAdmin.error() }}
+                </div>
+              }
+
               <!-- Acciones -->
               <div class="flex flex-wrap justify-end gap-3 pt-2 border-t border-dark-border">
                 <button
@@ -967,7 +1211,7 @@ const OPERATIVE_CHECKLIST = [
                 </button>
                 <button
                   type="submit"
-                  [disabled]="superAdmin.busy() || !storeName.trim() || (!editingStoreId() && (!adminEmail.trim() || adminPassword.length < 8))"
+                  [disabled]="superAdmin.busy()"
                   class="px-5 py-2 rounded bg-white text-black text-xs font-bold uppercase tracking-widest hover:bg-zinc-200 disabled:opacity-50 transition"
                 >
                   {{ superAdmin.busy() ? 'Guardando...' : editingStoreId() ? 'Guardar Cambios' : 'Crear Tienda' }}
@@ -990,15 +1234,24 @@ export class SuperAdminComponent implements OnInit {
   readonly commissionPresets = COMMISSION_PRESETS;
   readonly operativeChecklist = OPERATIVE_CHECKLIST;
 
-  readonly activeTab = signal<SuperTab>('stores');
+  readonly activeTab = signal<SuperTab>('my_store');
   readonly orderFilter = signal<OrderFilter>('all');
   readonly salesStoreFilter = signal<string>('ALL');
+  readonly salesPeriod = signal<StatsPeriod>('all');
+  readonly statsPeriods: ReadonlyArray<{ value: StatsPeriod; label: string }> = [
+    { value: 'all', label: 'Todo' },
+    { value: '7d', label: '7 días' },
+    { value: '30d', label: '30 días' },
+    { value: 'month', label: 'Mes' }
+  ];
+  readonly selectedManagedStoreId = signal<string | null>(null);
   readonly notificationsOpen = signal(false);
   readonly modalOpen = signal(false);
   readonly editingStoreId = signal<string | null>(null);
   readonly formDirty = signal(false);
   readonly confirmCloseOpen = signal(false);
   readonly showStorePassword = signal(false);
+  readonly modalError = signal<string | null>(null);
 
   storeName = '';
   storeBadgeLabel = '';
@@ -1007,6 +1260,7 @@ export class SuperAdminComponent implements OnInit {
   bannerUrl = '';
   adminEmail = '';
   adminPassword = '';
+  isOwnStore = false;
   styleTag: StoreStyleTag = 'URBANO';
   accentPreset: StoreAccentPreset = 'chrome';
   commissionPct = 10;
@@ -1018,6 +1272,16 @@ export class SuperAdminComponent implements OnInit {
   settlementStoreId = '';
   periodStart = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
   periodEnd = new Date().toISOString().slice(0, 10);
+
+  readonly managedStore = computed(() => {
+    const stores = this.superAdmin.stores();
+    const selectedId = this.selectedManagedStoreId();
+    if (selectedId) {
+      const found = stores.find((s) => s.id === selectedId);
+      if (found) return found;
+    }
+    return stores.find((s) => s.isOwnStore || s.slug === 'it-is-all') ?? null;
+  });
 
   readonly storeNameMap = computed(() => {
     const map: Record<string, string> = {};
@@ -1086,23 +1350,196 @@ export class SuperAdminComponent implements OnInit {
     return list;
   });
 
-  readonly filteredSales = computed(() => {
-    const storeId = this.salesStoreFilter();
-    const list = this.superAdmin.sales();
-    return storeId === 'ALL' ? list : list.filter((s) => s.store_id === storeId);
+  /** Consolida `store_sales` + pedidos confirmados/entregados no duplicados para estadísticas exactas. */
+  readonly consolidatedSales = computed(() => {
+    const storeNames = this.storeNameMap();
+    const byOrderId = new Map<
+      string,
+      {
+        id: string;
+        order_id: string;
+        order_code: string;
+        store_id: string;
+        store_name: string;
+        customer_name: string;
+        items_snapshot: Array<{ product_id: string; product_name: string; quantity: number; unit_price_cents: number }>;
+        gross_cents: number;
+        commission_cents: number;
+        shipping_fee_cents: number;
+        net_to_store_cents: number;
+        logistics_mode: LogisticsMode;
+        sale_status: 'CONFIRMADA' | 'ENTREGADA' | 'ANULADA';
+        confirmed_at: string;
+      }
+    >();
+
+    for (const s of this.superAdmin.sales()) {
+      byOrderId.set(s.order_id, s);
+    }
+    for (const o of this.superAdmin.orders()) {
+      if (o.status === 'PENDIENTE' || byOrderId.has(o.id)) continue;
+      byOrderId.set(o.id, {
+        id: o.id,
+        order_id: o.id,
+        order_code: o.order_code,
+        store_id: o.store_id,
+        store_name: storeNames[o.store_id] || 'Tienda',
+        customer_name: o.customer_name,
+        items_snapshot: [],
+        gross_cents: o.subtotal_cents,
+        commission_cents: o.commission_cents,
+        shipping_fee_cents: o.shipping_fee_cents,
+        net_to_store_cents: o.net_to_store_cents,
+        logistics_mode: o.logistics_mode || 'LOGISTICA_PROPIA',
+        sale_status: o.status === 'ENTREGADO' ? 'ENTREGADA' : o.status === 'CANCELADO' ? 'ANULADA' : 'CONFIRMADA',
+        confirmed_at: o.created_at
+      });
+    }
+
+    return Array.from(byOrderId.values()).sort((a, b) => b.confirmed_at.localeCompare(a.confirmed_at));
   });
 
-  readonly salesTotals = computed(() => {
+  readonly filteredSales = computed(() => {
+    const storeId = this.salesStoreFilter();
+    const period = this.salesPeriod();
+    const now = Date.now();
+    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+    const cutoff =
+      period === '7d' ? now - 7 * 86400000 : period === '30d' ? now - 30 * 86400000 : startOfMonth;
+
+    return this.consolidatedSales().filter((s) => {
+      if (storeId !== 'ALL' && s.store_id !== storeId) return false;
+      if (period === 'all') return true;
+      const ts = Date.parse(s.confirmed_at);
+      return Number.isFinite(ts) ? ts >= cutoff : true;
+    });
+  });
+
+  readonly globalProfitStats = computed(() => {
+    const ownStoreIds = new Set(this.superAdmin.stores().filter((s) => s.isOwnStore).map((s) => s.id));
     let grossCents = 0;
-    let commissionCents = 0;
-    let netCents = 0;
+    let ownStoreNetCents = 0;
+    let allyCommissionCents = 0;
+    let ownLogisticsShippingCents = 0;
+    let alliesNetCents = 0;
+    let totalShippingCents = 0;
+    let salesCount = 0;
+    let deliveredCount = 0;
+    let ownLogisticsCount = 0;
+    let storeLogisticsCount = 0;
+
     for (const s of this.filteredSales()) {
       if (s.sale_status === 'ANULADA') continue;
+      salesCount++;
       grossCents += s.gross_cents;
-      commissionCents += s.commission_cents;
-      netCents += s.net_to_store_cents;
+      totalShippingCents += s.shipping_fee_cents;
+
+      if (s.sale_status === 'ENTREGADA') deliveredCount++;
+      if (s.logistics_mode === 'LOGISTICA_TIENDA') {
+        storeLogisticsCount++;
+      } else {
+        ownLogisticsCount++;
+        ownLogisticsShippingCents += s.shipping_fee_cents;
+      }
+
+      if (ownStoreIds.has(s.store_id)) {
+        ownStoreNetCents += s.gross_cents;
+      } else {
+        allyCommissionCents += s.commission_cents;
+        alliesNetCents += s.net_to_store_cents;
+      }
     }
-    return { grossCents, commissionCents, netCents };
+
+    const myTotalProfitCents = ownStoreNetCents + allyCommissionCents + ownLogisticsShippingCents;
+    const totalCollectedCents = grossCents + totalShippingCents;
+    const avgTicketCents = salesCount > 0 ? Math.round(grossCents / salesCount) : 0;
+    const deliveredPct = salesCount > 0 ? Math.round((deliveredCount / salesCount) * 100) : 0;
+    const myProfitSharePct =
+      totalCollectedCents > 0 ? Math.round((myTotalProfitCents / totalCollectedCents) * 100) : 0;
+    const alliesSharePct =
+      totalCollectedCents > 0 ? Math.round((alliesNetCents / totalCollectedCents) * 100) : 0;
+
+    const barMyOwnStorePct =
+      totalCollectedCents > 0 ? Math.round((ownStoreNetCents / totalCollectedCents) * 100) : 0;
+    const barMyCommissionsPct =
+      totalCollectedCents > 0 ? Math.round((allyCommissionCents / totalCollectedCents) * 100) : 0;
+    const barMyShippingPct =
+      totalCollectedCents > 0 ? Math.round((ownLogisticsShippingCents / totalCollectedCents) * 100) : 0;
+    const barAlliesNetPct =
+      totalCollectedCents > 0 ? Math.round((alliesNetCents / totalCollectedCents) * 100) : 0;
+
+    const storeFilter = this.salesStoreFilter();
+    const paidSettlementsCents = this.superAdmin
+      .settlements()
+      .filter((st) => st.status === 'PAGADO' && !ownStoreIds.has(st.store_id) && (storeFilter === 'ALL' || st.store_id === storeFilter))
+      .reduce((sum, st) => sum + st.net_paid_cents, 0);
+    const unpaidAlliesCents = Math.max(0, alliesNetCents - paidSettlementsCents);
+
+    return {
+      grossCents,
+      ownStoreNetCents,
+      allyCommissionCents,
+      ownLogisticsShippingCents,
+      alliesNetCents,
+      myTotalProfitCents,
+      totalCollectedCents,
+      salesCount,
+      avgTicketCents,
+      deliveredPct,
+      ownLogisticsCount,
+      storeLogisticsCount,
+      myProfitSharePct,
+      alliesSharePct,
+      barMyOwnStorePct,
+      barMyCommissionsPct,
+      barMyShippingPct,
+      barAlliesNetPct,
+      paidSettlementsCents,
+      unpaidAlliesCents
+    };
+  });
+
+  readonly storeProfitBreakdown = computed(() => {
+    const storeMap = new Map(this.superAdmin.stores().map((s) => [s.id, s]));
+    const agg = new Map<
+      string,
+      { storeId: string; storeName: string; isOwnStore: boolean; count: number; grossCents: number; storeNetCents: number; myProfitCents: number }
+    >();
+
+    for (const s of this.filteredSales()) {
+      if (s.sale_status === 'ANULADA') continue;
+      const meta = storeMap.get(s.store_id);
+      const isOwn = meta?.isOwnStore === true;
+      const cur = agg.get(s.store_id) ?? {
+        storeId: s.store_id,
+        storeName: meta?.name || s.store_name,
+        isOwnStore: isOwn,
+        count: 0,
+        grossCents: 0,
+        storeNetCents: 0,
+        myProfitCents: 0
+      };
+      cur.count++;
+      cur.grossCents += s.gross_cents;
+      const ownShip = s.logistics_mode === 'LOGISTICA_TIENDA' ? 0 : s.shipping_fee_cents;
+      if (isOwn) {
+        cur.storeNetCents += s.gross_cents;
+        cur.myProfitCents += s.gross_cents + ownShip;
+      } else {
+        cur.storeNetCents += s.net_to_store_cents;
+        cur.myProfitCents += s.commission_cents + ownShip;
+      }
+      agg.set(s.store_id, cur);
+    }
+
+    return Array.from(agg.values())
+      .sort((a, b) => b.grossCents - a.grossCents)
+      .map((r) => {
+        const denom = Math.max(1, r.isOwnStore ? r.myProfitCents : r.storeNetCents + r.myProfitCents);
+        const storeBarPct = r.isOwnStore ? 0 : Math.round((r.storeNetCents / denom) * 100);
+        const myBarPct = r.isOwnStore ? 100 : Math.max(0, 100 - storeBarPct);
+        return { ...r, storeBarPct, myBarPct };
+      });
   });
 
   constructor() {
@@ -1137,8 +1574,11 @@ export class SuperAdminComponent implements OnInit {
     this.notificationsOpen.set(false);
   }
 
-  openCreateModal(): void {
+  openCreateModal(asOwnStore = false): void {
     this.editingStoreId.set(null);
+    this.modalError.set(null);
+    this.superAdmin.error.set(null);
+    this.isOwnStore = asOwnStore;
     this.storeName = '';
     this.storeBadgeLabel = '';
     this.storeDescription = '';
@@ -1147,11 +1587,11 @@ export class SuperAdminComponent implements OnInit {
     this.adminEmail = '';
     this.adminPassword = '';
     this.showStorePassword.set(false);
-    this.styleTag = 'URBANO';
-    this.accentPreset = 'chrome';
-    this.commissionPct = 10;
+    this.styleTag = asOwnStore ? 'DARK / GÓTICO' : 'URBANO';
+    this.accentPreset = asOwnStore ? 'dark_crimson' : 'chrome';
+    this.commissionPct = asOwnStore ? 0 : 10;
     this.shippingFeeCop = 12000;
-    this.settlementCycle = 'weekly';
+    this.settlementCycle = asOwnStore ? 'direct' : 'weekly';
     this.logisticsMode = 'LOGISTICA_PROPIA';
     this.storeIsActive = true;
     this.formDirty.set(false);
@@ -1159,8 +1599,31 @@ export class SuperAdminComponent implements OnInit {
     this.modalOpen.set(true);
   }
 
+  selectStoreOwnership(own: boolean): void {
+    this.isOwnStore = own;
+    this.commissionPct = own ? 0 : 10;
+    this.modalError.set(null);
+    this.markDirty();
+  }
+
+  async activateOwnOfficialStore(): Promise<void> {
+    const created = await this.superAdmin.activateOfficialOwnStore();
+    if (created) {
+      this.selectedManagedStoreId.set(created.id);
+      this.activeTab.set('my_store');
+    }
+  }
+
+  manageStoreCatalog(storeId: string): void {
+    this.selectedManagedStoreId.set(storeId);
+    this.activeTab.set('my_store');
+  }
+
   openEditModal(store: StoreProfile): void {
     this.editingStoreId.set(store.id);
+    this.modalError.set(null);
+    this.superAdmin.error.set(null);
+    this.isOwnStore = store.isOwnStore;
     this.storeName = store.name;
     this.storeBadgeLabel = store.badgeLabel ?? '';
     this.storeDescription = store.description ?? '';
@@ -1223,6 +1686,7 @@ export class SuperAdminComponent implements OnInit {
     this.confirmCloseOpen.set(false);
     this.formDirty.set(false);
     this.editingStoreId.set(null);
+    this.modalError.set(null);
   }
 
   accentHex(preset: StoreAccentPreset): string {
@@ -1240,33 +1704,62 @@ export class SuperAdminComponent implements OnInit {
   }
 
   async submitStore(): Promise<void> {
-    if (!this.storeName.trim()) return;
+    this.modalError.set(null);
+    this.superAdmin.error.set(null);
+
+    if (!this.storeName.trim()) {
+      this.modalError.set('Escribe el Nombre comercial de la tienda.');
+      return;
+    }
+
+    const cleanLogo = this.logoUrl.trim();
+    const cleanBanner = this.bannerUrl.trim();
+    if (cleanLogo && !/^https?:\/\//i.test(cleanLogo)) {
+      this.modalError.set('La URL del Logo debe empezar con https:// (o déjala vacía).');
+      return;
+    }
+    if (cleanBanner && !/^https?:\/\//i.test(cleanBanner)) {
+      this.modalError.set('La URL del Banner debe empezar con https:// (o déjala vacía).');
+      return;
+    }
+
+    if (!this.editingStoreId() && !this.isOwnStore) {
+      const cleanEmail = this.adminEmail.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+        this.modalError.set('Ingresa un correo electrónico válido en el Paso 4 para el acceso de la tienda.');
+        return;
+      }
+      if (this.adminPassword.length < 8) {
+        this.modalError.set('La contraseña del Paso 4 debe tener mínimo 8 caracteres (puedes usar "Generar segura").');
+        return;
+      }
+    }
+
     const payload = {
       name: this.storeName,
       badgeLabel: this.storeBadgeLabel,
       description: this.storeDescription,
-      logoUrl: this.logoUrl,
-      bannerUrl: this.bannerUrl,
+      logoUrl: cleanLogo,
+      bannerUrl: cleanBanner,
       styleTag: this.styleTag,
       accentPreset: this.accentPreset,
-      commissionPct: this.commissionPct,
+      commissionPct: this.isOwnStore ? 0 : this.commissionPct,
       shippingFeeCop: this.shippingFeeCop,
       settlementCycle: this.settlementCycle,
       logisticsMode: this.logisticsMode,
+      isOwnStore: this.isOwnStore,
       isActive: this.storeIsActive,
-      ...(!this.editingStoreId()
+      ...(!this.editingStoreId() && !this.isOwnStore
         ? { adminEmail: this.adminEmail.trim(), adminPassword: this.adminPassword }
         : {})
     };
 
     const editId = this.editingStoreId();
-    if (editId) {
-      await this.superAdmin.updateStore(editId, payload);
-    } else {
-      await this.superAdmin.createStore(payload);
-    }
+    const ok = editId
+      ? await this.superAdmin.updateStore(editId, payload)
+      : await this.superAdmin.createStore(payload);
 
-    if (!this.superAdmin.error()) {
+    if (ok) {
       this.forceCloseModal();
     }
   }

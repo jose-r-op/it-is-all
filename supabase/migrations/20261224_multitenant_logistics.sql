@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS public.stores (
   shipping_fee_cents bigint NOT NULL DEFAULT 1200000 CHECK (shipping_fee_cents >= 0),
   settlement_cycle text NOT NULL DEFAULT 'weekly' CHECK (settlement_cycle IN ('direct', 'weekly', 'biweekly')),
   logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA' CHECK (logistics_mode IN ('LOGISTICA_PROPIA', 'LOGISTICA_TIENDA')),
+  is_own_store boolean NOT NULL DEFAULT false,
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS public.stores (
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS description text;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS badge_label text;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS logistics_mode text NOT NULL DEFAULT 'LOGISTICA_PROPIA';
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS is_own_store boolean NOT NULL DEFAULT false;
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -1231,6 +1233,10 @@ BEGIN
     RAISE EXCEPTION 'La contraseña de la tienda debe tener al menos 8 caracteres';
   END IF;
 
+  IF EXISTS (SELECT 1 FROM public.stores s WHERE lower(s.slug) = lower(p_slug)) THEN
+    RAISE EXCEPTION 'Ya existe una tienda registrada con el identificador "%". Usa otro nombre comercial.', p_slug;
+  END IF;
+
   IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_email) THEN
     RAISE EXCEPTION 'Ya existe un usuario registrado con el correo %', v_email;
   END IF;
@@ -1265,7 +1271,9 @@ BEGIN
     instance_id, id, aud, role, email, encrypted_password,
     email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
     created_at, updated_at,
-    confirmation_token, recovery_token, email_change_token_new, email_change
+    confirmation_token, recovery_token, email_change, email_change_token_new,
+    email_change_token_current, phone_change, phone_change_token, reauthentication_token,
+    email_change_confirm_status, is_sso_user, is_anonymous
   ) VALUES (
     v_instance_id,
     v_user_id,
@@ -1283,7 +1291,9 @@ BEGIN
     jsonb_build_object('store_name', btrim(p_name)),
     now(),
     now(),
-    '', '', '', ''
+    '', '', '', '',
+    '', '', '', '',
+    0, false, false
   );
 
   INSERT INTO auth.identities (
