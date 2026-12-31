@@ -1217,6 +1217,8 @@ AS $$
 DECLARE
   v_store_id uuid;
   v_user_id uuid := gen_random_uuid();
+  v_existing_user_id uuid;
+  v_existing_role text;
   v_email text := lower(btrim(COALESCE(p_admin_email, '')));
   v_pass text := COALESCE(p_admin_password, '');
   v_instance_id uuid;
@@ -1237,8 +1239,19 @@ BEGIN
     RAISE EXCEPTION 'Ya existe una tienda registrada con el identificador "%". Usa otro nombre comercial.', p_slug;
   END IF;
 
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE lower(u.email) = v_email) THEN
-    RAISE EXCEPTION 'Ya existe un usuario registrado con el correo %', v_email;
+  SELECT u.id, COALESCE(u.raw_app_meta_data ->> 'role', '')
+  INTO v_existing_user_id, v_existing_role
+  FROM auth.users u
+  WHERE lower(u.email) = v_email
+  LIMIT 1;
+
+  IF v_existing_user_id IS NOT NULL THEN
+    IF v_existing_role = 'super_admin'
+       OR EXISTS (SELECT 1 FROM public.store_users su WHERE su.user_id = v_existing_user_id) THEN
+      RAISE EXCEPTION 'Ya existe un usuario activo registrado con el correo %', v_email;
+    END IF;
+    -- Usuario huérfano de una tienda eliminada previamente: limpiar para reutilizar el correo sin sesiones viejas
+    DELETE FROM auth.users WHERE id = v_existing_user_id;
   END IF;
 
   INSERT INTO public.stores (
