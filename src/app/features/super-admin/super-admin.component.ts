@@ -409,11 +409,44 @@ const OPERATIVE_CHECKLIST = [
                   type="button"
                   (click)="superAdmin.toggleStoreActive(st)"
                   class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border transition"
-                  [class]="st.isActive ? 'border-crimson/40 text-crimson bg-crimson/10 hover:bg-crimson/20' : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20'"
+                  [class]="st.isActive ? 'border-amber-400/40 text-amber-300 bg-amber-500/10 hover:bg-amber-500/20' : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20'"
                 >
                   {{ st.isActive ? 'Inactivar' : 'Reactivar' }}
                 </button>
+                <button
+                  type="button"
+                  [disabled]="superAdmin.busy()"
+                  (click)="requestDeleteStore(st)"
+                  class="px-3 py-1.5 text-[11px] font-mono uppercase rounded border border-crimson/40 text-crimson bg-crimson/10 hover:bg-crimson/20 disabled:opacity-50 transition"
+                >
+                  Eliminar
+                </button>
               </div>
+
+              @if (confirmDeleteStore()?.id === st.id) {
+                <div class="w-full rounded-lg border border-crimson/50 bg-crimson/10 p-3 flex flex-wrap items-center justify-between gap-3" role="alert">
+                  <p class="text-xs font-mono text-zinc-200">
+                    ¿Eliminar definitivamente <strong class="text-white">{{ st.name }}</strong>? Se borrarán sus prendas y su acceso asociado.
+                  </p>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      (click)="confirmDeleteStore.set(null)"
+                      class="px-3 py-1 text-[11px] font-mono uppercase rounded border border-dark-border bg-dark-surface text-zinc-300 hover:text-white transition"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      [disabled]="superAdmin.busy()"
+                      (click)="confirmAndDeleteStore(st)"
+                      class="px-3 py-1 text-[11px] font-mono font-bold uppercase rounded bg-crimson text-white hover:opacity-90 disabled:opacity-50 transition"
+                    >
+                      {{ superAdmin.busy() ? 'Eliminando...' : 'Sí, eliminar' }}
+                    </button>
+                  </div>
+                </div>
+              }
             </div>
           } @empty {
             <div class="rounded-lg border border-dashed border-dark-border p-12 text-center space-y-3">
@@ -1250,6 +1283,7 @@ export class SuperAdminComponent implements OnInit {
   readonly editingStoreId = signal<string | null>(null);
   readonly formDirty = signal(false);
   readonly confirmCloseOpen = signal(false);
+  readonly confirmDeleteStore = signal<StoreProfile | null>(null);
   readonly showStorePassword = signal(false);
   readonly modalError = signal<string | null>(null);
 
@@ -1679,6 +1713,20 @@ export class SuperAdminComponent implements OnInit {
       return;
     }
     this.forceCloseModal();
+  }
+
+  requestDeleteStore(store: StoreProfile): void {
+    this.confirmDeleteStore.set(store);
+  }
+
+  async confirmAndDeleteStore(store: StoreProfile): Promise<void> {
+    const ok = await this.superAdmin.deleteStore(store);
+    if (ok) {
+      this.confirmDeleteStore.set(null);
+      if (this.selectedManagedStoreId() === store.id) {
+        this.selectedManagedStoreId.set(null);
+      }
+    }
   }
 
   forceCloseModal(): void {

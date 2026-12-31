@@ -113,31 +113,45 @@ function normalizeCategory(raw: string): ProductCategory {
       </header>
       }
 
-      <!-- Tabs -->
-      <nav class="flex gap-2 mb-6 border-b border-dark-border pb-3">
+      <!-- Tabs + Acción destacada de Importación Excel / Google Sheets -->
+      <nav class="flex flex-wrap items-center justify-between gap-3 mb-6 border-b border-dark-border pb-3">
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            (click)="activeTab.set('catalog')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'catalog' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Catálogo ({{ admin.products().length }})
+          </button>
+          <button
+            type="button"
+            (click)="activeTab.set('orders')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'orders' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Pedidos ({{ admin.orders().length }})
+          </button>
+          <button
+            type="button"
+            (click)="activeTab.set('finance')"
+            class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
+            [class]="activeTab() === 'finance' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          >
+            Estado de Cuenta
+          </button>
+        </div>
+
         <button
           type="button"
-          (click)="activeTab.set('catalog')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'catalog' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
+          (click)="openImportPanel()"
+          class="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded border transition"
+          [class]="importPanelOpen() && activeTab() === 'catalog' ? 'bg-emerald-400 text-black border-emerald-400' : 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'"
         >
-          Catálogo ({{ admin.products().length }})
-        </button>
-        <button
-          type="button"
-          (click)="activeTab.set('orders')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'orders' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
-        >
-          Pedidos ({{ admin.orders().length }})
-        </button>
-        <button
-          type="button"
-          (click)="activeTab.set('finance')"
-          class="px-4 py-2 text-xs font-mono uppercase rounded border transition"
-          [class]="activeTab() === 'finance' ? 'bg-white text-black border-white font-bold' : 'bg-dark-card text-zinc-400 border-dark-border hover:text-white'"
-        >
-          Estado de Cuenta
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+          </svg>
+          <span>Importar Excel / Sheets (.csv)</span>
         </button>
       </nav>
 
@@ -160,6 +174,96 @@ function normalizeCategory(raw: string): ProductCategory {
       }
 
       @if (activeTab() === 'catalog') {
+        <!-- Panel destacado de Importación Masiva Excel / Google Sheets (.csv) -->
+        @if (importPanelOpen()) {
+          <div class="mb-6 rounded-xl border border-emerald-400/40 bg-emerald-500/5 p-5 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p class="text-xs font-mono font-bold uppercase tracking-wider text-emerald-300">
+                  Importación Masiva desde Excel / Google Sheets (.csv)
+                </p>
+                <p class="text-xs text-zinc-300 mt-1 leading-relaxed">
+                  En tu Google Sheet o Excel usa <strong>Archivo → Descargar → Valores separados por comas (.csv)</strong>.
+                  Columnas soportadas: <code class="text-zinc-100">nombre, categoria, precio, imagen_url, disponibilidad, stock, tallas, descripcion, tiempo_entrega</code>.
+                </p>
+              </div>
+              <button
+                type="button"
+                (click)="importPanelOpen.set(false)"
+                aria-label="Cerrar panel de importación"
+                class="rounded px-2.5 py-1 text-xs font-mono text-zinc-400 hover:bg-white/10 hover:text-white transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-emerald-400 px-4 py-2.5 text-xs font-mono font-bold uppercase tracking-wider text-black hover:bg-emerald-300 transition">
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0 3 3m-3-3-3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z" />
+                </svg>
+                <span>Seleccionar archivo .CSV</span>
+                <input
+                  #csvInput
+                  type="file"
+                  accept=".csv,.tsv,text/csv"
+                  (change)="onCsvSelected($event)"
+                  class="sr-only"
+                />
+              </label>
+
+              <button
+                type="button"
+                (click)="downloadCsvTemplate()"
+                class="px-4 py-2.5 rounded-lg border border-white/20 bg-dark-card text-xs font-mono uppercase text-zinc-200 hover:border-white/50 hover:text-white transition"
+              >
+                Descargar plantilla CSV
+              </button>
+            </div>
+
+            @if (csvPreview().length) {
+              <div class="rounded-lg border border-emerald-500/40 bg-dark-card p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <p class="text-xs font-mono font-bold text-emerald-300">
+                    ✓ {{ csvPreview().length }} prenda(s) lista(s) para subir a {{ admin.storeProfile()?.name || 'tu tienda' }}
+                  </p>
+                  <button
+                    type="button"
+                    [disabled]="admin.saving()"
+                    (click)="runCsvImport()"
+                    class="px-5 py-2 rounded-lg bg-emerald-400 text-black text-xs font-mono font-bold uppercase tracking-wider hover:bg-emerald-300 disabled:opacity-50 transition"
+                  >
+                    {{ admin.saving() ? 'Importando...' : 'Importar ' + csvPreview().length + ' prenda(s) ahora' }}
+                  </button>
+                </div>
+
+                <div class="max-h-48 overflow-y-auto divide-y divide-dark-border rounded border border-dark-border bg-dark-surface text-xs font-mono">
+                  @for (row of csvPreview().slice(0, 8); track $index) {
+                    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span class="text-white truncate">{{ row.name }} <span class="text-zinc-500">({{ row.category }})</span></span>
+                      <span class="text-zinc-300">
+                        {{ row.priceCop | price }} ·
+                        <span [class]="row.stockType === 'BAJO_PEDIDO' ? 'text-amber-300' : 'text-emerald-300'">
+                          {{ row.stockType === 'BAJO_PEDIDO' ? 'Bajo pedido' : 'En stock (' + row.stock + ')' }}
+                        </span>
+                      </span>
+                    </div>
+                  }
+                  @if (csvPreview().length > 8) {
+                    <div class="px-3 py-1.5 text-[11px] text-zinc-400">
+                      + {{ csvPreview().length - 8 }} prenda(s) adicionales...
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+
+            @if (csvSuccessMsg()) {
+              <p class="text-xs font-mono font-bold text-emerald-400">{{ csvSuccessMsg() }}</p>
+            }
+          </div>
+        }
+
         <!-- Personalización de Etiqueta Visible (solo texto del badge) -->
         <div class="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dark-border bg-dark-card p-4">
           <div class="space-y-1">
@@ -402,53 +506,6 @@ function normalizeCategory(raw: string): ProductCategory {
               {{ admin.saving() ? 'Comprimiendo y guardando...' : 'Publicar Producto' }}
             </button>
           </form>
-
-          <!-- Importador masivo desde Google Sheets / Excel (CSV) -->
-          <details class="rounded-lg border border-dark-border bg-dark-card p-4">
-            <summary class="cursor-pointer text-xs font-mono uppercase tracking-wider text-white select-none">
-              Importar catálogo desde Google Sheets / Excel (.csv)
-            </summary>
-            <div class="mt-3 space-y-3">
-              <p class="text-[11px] text-zinc-400 leading-relaxed">
-                En Google Sheets o Excel usa <strong>Archivo → Descargar → CSV (.csv)</strong> con columnas:
-                <code class="text-zinc-200">nombre, categoria, precio, imagen_url, disponibilidad, stock, tallas, descripcion, tiempo_entrega</code>.
-              </p>
-              <div class="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  (click)="downloadCsvTemplate()"
-                  class="px-3 py-1.5 rounded border border-white/20 bg-dark-surface text-[11px] font-mono text-zinc-200 hover:text-white transition"
-                >
-                  Descargar plantilla CSV
-                </button>
-              </div>
-              <input
-                #csvInput
-                type="file"
-                accept=".csv,.tsv,text/csv"
-                (change)="onCsvSelected($event)"
-                class="block w-full text-xs text-zinc-400 file:mr-3 file:rounded file:border-0 file:bg-dark-elevated file:px-3 file:py-1.5 file:text-xs file:text-white"
-              />
-              @if (csvPreview().length) {
-                <div class="rounded border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
-                  <p class="text-xs font-mono text-emerald-300">
-                    {{ csvPreview().length }} producto(s) listo(s) para importar a la base de datos.
-                  </p>
-                  <button
-                    type="button"
-                    [disabled]="admin.saving()"
-                    (click)="runCsvImport()"
-                    class="w-full rounded bg-emerald-400 py-2 text-xs font-mono font-bold uppercase text-black hover:bg-emerald-300 disabled:opacity-50 transition"
-                  >
-                    Importar {{ csvPreview().length }} producto(s)
-                  </button>
-                </div>
-              }
-              @if (csvSuccessMsg()) {
-                <p class="text-xs font-mono text-emerald-400">{{ csvSuccessMsg() }}</p>
-              }
-            </div>
-          </details>
           </div>
 
           <!-- Listado de Productos -->
@@ -837,6 +894,7 @@ export class StoreAdminComponent {
   readonly csvInput = viewChild<ElementRef<HTMLInputElement>>('csvInput');
 
   readonly activeTab = signal<AdminTab>('catalog');
+  readonly importPanelOpen = signal(false);
   readonly financePeriod = signal<FinancePeriod>('all');
   readonly financePeriods: ReadonlyArray<{ value: FinancePeriod; label: string }> = [
     { value: 'all', label: 'Todo' },
@@ -1039,6 +1097,11 @@ export class StoreAdminComponent {
         this.badgeLabelInput = profile.badgeLabel ?? profile.name;
       }
     });
+  }
+
+  openImportPanel(): void {
+    this.activeTab.set('catalog');
+    this.importPanelOpen.update((v) => !v);
   }
 
   selectStockType(type: StockType): void {

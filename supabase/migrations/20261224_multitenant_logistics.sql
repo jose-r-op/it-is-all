@@ -1324,3 +1324,55 @@ $$;
 
 REVOKE ALL ON FUNCTION public.super_admin_create_store_with_user(text, text, text, text, text, text, integer, bigint, text, text, text, text, boolean, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.super_admin_create_store_with_user(text, text, text, text, text, text, integer, bigint, text, text, text, text, boolean, text, text) TO authenticated;
+
+-- ==========================================
+-- RPC TRANSACCIONAL: ELIMINAR TIENDA Y SUS USUARIOS STORE_ADMIN (SOLO SUPER_ADMIN)
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.super_admin_delete_store(
+  p_store_id uuid,
+  p_force boolean DEFAULT false
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user_ids uuid[];
+  v_has_orders boolean;
+BEGIN
+  IF (SELECT public.auth_role()) <> 'super_admin' THEN
+    RAISE EXCEPTION 'Solo super_admin puede eliminar tiendas';
+  END IF;
+
+  SELECT EXISTS (SELECT 1 FROM public.orders WHERE store_id = p_store_id)
+  INTO v_has_orders;
+
+  IF v_has_orders AND NOT COALESCE(p_force, false) THEN
+    RAISE EXCEPTION 'La tienda tiene pedidos registrados. Usa eliminación forzada si es una tienda de prueba.';
+  END IF;
+
+  -- Recolectar únicamente usuarios store_admin/store_staff vinculados a esta tienda (nunca super_admin)
+  SELECT array_agg(su.user_id)
+  INTO v_user_ids
+  FROM public.store_users su
+  WHERE su.store_id = p_store_id;
+
+  IF COALESCE(p_force, false) THEN
+    DELETE FROM public.store_sales WHERE store_id = p_store_id;
+    DELETE FROM public.orders WHERE store_id = p_store_id;
+    DELETE FROM public.settlements WHERE store_id = p_store_id;
+  END IF;
+
+  DELETE FROM public.stores WHERE id = p_store_id;
+
+  IF v_user_ids IS NOT NULL AND array_length(v_user_ids, 1) > 0 THEN
+    DELETE FROM auth.users
+    WHERE id = ANY(v_user_ids)
+      AND COALESCE(raw_app_meta_data ->> 'role', '') <> 'super_admin';
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.super_admin_delete_store(uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.super_admin_delete_store(uuid, boolean) TO authenticated;

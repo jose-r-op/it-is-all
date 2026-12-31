@@ -409,6 +409,44 @@ export class SuperAdminService {
     );
   }
 
+  /** Elimina una tienda (y su usuario store_admin si el RPC `super_admin_delete_store` está activo). */
+  async deleteStore(store: StoreProfile): Promise<boolean> {
+    this.busy.set(true);
+    this.error.set(null);
+    this.successNotice.set(null);
+
+    try {
+      const client = await this.supabase.getClient();
+      const { error: rpcErr } = await client.rpc('super_admin_delete_store', {
+        p_store_id: store.id,
+        p_force: true
+      });
+
+      if (rpcErr) {
+        const msg = String(rpcErr.message ?? '').toLowerCase();
+        // Si aún no se ha ejecutado el RPC en Supabase, intentamos borrado directo (funciona en tiendas sin pedidos)
+        if (rpcErr.code === 'PGRST202' || msg.includes('could not find the function')) {
+          const { error: delErr } = await client.from('stores').delete().eq('id', store.id);
+          if (delErr) throw delErr;
+        } else {
+          throw rpcErr;
+        }
+      }
+
+      this.stores.update((list) => list.filter((s) => s.id !== store.id));
+      this.orders.update((list) => list.filter((o) => o.store_id !== store.id));
+      this.sales.update((list) => list.filter((s) => s.store_id !== store.id));
+      this.settlements.update((list) => list.filter((s) => s.store_id !== store.id));
+      this.successNotice.set(`Tienda "${store.name}" eliminada definitivamente.`);
+      return true;
+    } catch (err) {
+      this.error.set(extractSupabaseError(err, 'No se pudo eliminar la tienda.'));
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   /** Confirma venta, descuenta stock atómicamente y registra la venta en `public.store_sales`. */
   async confirmOrderAtomic(orderId: string): Promise<void> {
     this.busy.set(true);
